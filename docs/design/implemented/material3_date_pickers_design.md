@@ -307,12 +307,12 @@ calendar/input/error/month/year bodies, fitted and scrolling compact layouts,
 and closed/anchored/
 promoted docked fields. A separate target verifies Polish defaults.
 
-The runnable example is
-`//examples/material3/date_picker/maintenance_date:maintenance_date`. It uses
-real ILI9341/XPT2046 setup and ROO_TESTING emulation, demonstrates modal calendar,
-modal input and the docked field, and saves accepted dates into the form.
-Its native 240 by 320 portrait screen demonstrates promotion; the larger golden fixture exercises
-anchored placement. Physical touchscreen validation remains manual.
+The `maintenance_date` emulator target uses a 320 × 480 display. The buttons
+open a centered modal in calendar or text-entry mode, and the field's calendar
+icon opens the anchored calendar. All three routes update the same maintenance
+date. The `maintenance_date_compact` emulator target matches the sketch's
+physical 240 × 320 ILI9341/XPT2046 setup and demonstrates full-screen promotion.
+Both targets live in `//examples/material3/date_picker/maintenance_date`.
 
 The eight date-picker test targets pass with picker sources and test subclasses
 compiled using `--per_file_copt='.*date_picker.*\.cpp@-fno-exceptions,-fno-rtti'`.

@@ -24,9 +24,22 @@ examples show explicit overflow and sibling FAB placement.
 ## Material 3 date pickers
 
 [Date picker API and behavior](docs/design/implemented/material3_date_pickers_design.md)
-cover modal calendar, numeric input, and a docked date field. Run the example:
+cover modal calendar, numeric input, and a docked date field. Run the example
+on the 320 × 480 emulator.
 
     bazel run //examples/material3/date_picker/maintenance_date:maintenance_date
+
+| Control | Presentation |
+| --- | --- |
+| **Modal calendar** | A centered dialog with a calendar, Cancel, and OK |
+| **Modal date input** | The same dialog opened in text-entry mode |
+| **Calendar icon** in the maintenance date field | A calendar attached to the field. Choosing a day saves the date and closes the calendar. |
+
+On the 240 × 320 display, all three routes open full-screen. The docked route
+uses the modal confirmation buttons when there is too little space to anchor
+the calendar. Run the compact emulator to see this behavior.
+
+    bazel run //examples/material3/date_picker/maintenance_date:maintenance_date_compact
 
 ## Text input and explicit dialogs
 
