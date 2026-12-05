@@ -233,6 +233,8 @@ continues to repaint the exposed region. Panel flags share one byte.
 Day and header presses use the core-owned shared `ClickAnimation`. A bounded
 ripple is composed inside the active marker; day selection colors interpolate
 from the retained sample without a widget timer or animation-registry track.
+The selection marker and ripple animate together on tap-up. The date becomes
+the draft after the animation completes, so a new touch can still cancel it.
 The departing and arriving date cells report separate damage rectangles, so
 unchanged dates between distant selections remain unwritten. Cancellation,
 mode changes, and rapid retaps retire the previous feedback before starting

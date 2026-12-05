@@ -1100,6 +1100,66 @@ TEST_F(DatePickerRender, UnavailableMonthHasNoCursorMarker) {
   expectSingleWrites();
 }
 
+// Verifies a short touch animates selection before confirming the draft.
+// Recontact cancels the preview, and finishing leaves the day cells visually
+// settled when the confirmed date is applied.
+TEST_F(DatePickerRender, ShortTapAnimatesSelectionBeforeConfirmation) {
+  open();
+  const CivilDay previous = CivilDay::FromYmd(2024, 2, 14);
+  const CivilDay chosen = CivilDay::FromYmd(2024, 2, 15);
+  const Rect old_cell = body().cellBounds(17);
+  const Rect new_cell = body().cellBounds(18);
+  const XDim x = new_cell.xMin() + new_cell.width() / 2;
+  const YDim y = new_cell.yMin() + new_cell.height() / 2;
+  const int halfway = theme_.framework.click.durationMillis / 2;
+
+  auto old_marker = [&] {
+    return localPixel(body(), old_cell.xMin() + old_cell.width() / 4,
+                      old_cell.yMin() + old_cell.height() * 2 / 3);
+  };
+  const Color initial_marker = old_marker();
+  const std::vector<roo::byte> initial = raster_;
+  touchCalendar(true, x, y);
+  touchCalendar(false, x, y);
+  frameAfter(halfway);
+  expectSingleWrites();
+  ASSERT_NE(nullptr, body().getClickAnimation());
+  EXPECT_EQ(previous, panel().session().draft);
+  const Color intermediate_marker = old_marker();
+  EXPECT_NE(initial_marker, intermediate_marker);
+
+  touchCalendar(true, x, y);
+  frameAfter(0);
+  expectSingleWrites();
+  EXPECT_EQ(previous, panel().session().draft);
+  EXPECT_TRUE(initial == raster_);
+
+  touchCalendar(false, x, y);
+  frameAfter(halfway);
+  expectSingleWrites();
+  EXPECT_EQ(previous, panel().session().draft);
+  frameAfter(halfway + 20);
+  expectSingleWrites();
+  EXPECT_EQ(chosen, panel().session().draft);
+  EXPECT_NE(intermediate_marker, old_marker());
+  const std::vector<roo::byte> terminal = raster_;
+  frameAfter(0);
+  expectSingleWrites(false);
+
+  XDim left;
+  YDim top;
+  body().getAbsoluteOffset(left, top);
+  for (const Rect& cell : {old_cell, new_cell}) {
+    for (YDim row = cell.yMin(); row <= cell.yMax(); ++row) {
+      const auto offset =
+          2 * ((top + row) * display_.width() + left + cell.xMin());
+      EXPECT_TRUE(std::equal(terminal.begin() + offset,
+                             terminal.begin() + offset + 2 * cell.width(),
+                             raster_.begin() + offset));
+    }
+  }
+}
+
 // Verifies day clicks share the core timeline, animate only changed cells,
 // settle each pixel once, and end at the same image as explicit invalidation.
 TEST_F(DatePickerRender, DayRippleAndSelectionTransitionStayWithinCells) {

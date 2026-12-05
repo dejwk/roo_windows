@@ -602,6 +602,12 @@ void DatePickerBody::paint(PaintContext& ctx) const {
   const bool full = isInvalidated();
   const bool focused = isFocused();
   const ClickAnimation* animation = getClickAnimation();
+  // Use the released cell for feedback while confirmation is still pending.
+  const bool pending_tap = days && animation != nullptr && pressed_cell_ >= 0;
+  const CivilDay selection_day =
+      pending_tap ? GridDay(month, session.firstWeekday(), pressed_cell_)
+                  : session.draft;
+  const int visible_cursor = pending_tap ? pressed_cell_ : cursor_;
   const float raw_progress =
       animation == nullptr ? 1.0f : animation->progress();
   const float progress =
@@ -622,8 +628,8 @@ void DatePickerBody::paint(PaintContext& ctx) const {
     }
   }
   const int old_selection =
-      days ? selectedCell(painted_draft_, month) : kNoCell;
-  const int new_selection = days ? selectedCell(session.draft, month) : kNoCell;
+      days ? selectedCell(painted_selection_, month) : kNoCell;
+  const int new_selection = days ? selectedCell(selection_day, month) : kNoCell;
   for (int i = 0; i < cellCount(); ++i) {
     Rect cell = cellBounds(i);
     if (!ctx.localClip().intersects(cell)) continue;
@@ -632,7 +638,8 @@ void DatePickerBody::paint(PaintContext& ctx) const {
     const bool old_selected = i == old_selection;
     const bool new_selected = i == new_selection;
     if (!full && old_selected == new_selected &&
-        (painted_focused_ && painted_cursor_ == i) == (focused && cursor_ == i))
+        (painted_focused_ && painted_cursor_ == i) ==
+            (focused && visible_cursor == i))
       continue;
     char number[12];
     roo::string_view text;
@@ -677,14 +684,14 @@ void DatePickerBody::paint(PaintContext& ctx) const {
         feedback ? MakePressFeedback(*this, cell, color) : PressOverlay();
     PaintContext cell_ctx = ctx.clipped(cell);
     PaintCell(cell_ctx, text, cell, color, background(), colors.primary,
-              selection, today, focused && cursor_ == i, CellSize(panel_),
-              feedback ? &press : nullptr);
+              selection, today, focused && visible_cursor == i,
+              CellSize(panel_), feedback ? &press : nullptr);
     cell_ctx.clear();
     ctx.addExclusion(cell);
   }
   if (full) ctx.clear();
-  painted_draft_ = session.draft;
-  painted_cursor_ = cursor_;
+  painted_selection_ = selection_day;
+  painted_cursor_ = visible_cursor;
   painted_focused_ = focused;
 }
 
@@ -768,7 +775,15 @@ void DatePickerBody::onSingleTapUp(XDim x, YDim y) {
   }
   panel_.prepareInteraction(*this);
   if (isClicking() && !isPressed()) onCancel();
+  if (panel_.mode() == DatePickerMode::kDays) {
+    const CivilDay draft = panel_.session().draft;
+    const CivilDay day =
+        GridDay(month(), panel_.session().firstWeekday(), index);
+    transition_from_ =
+        day == draft ? kNoSelectionTransition : selectedCell(draft, month());
+  }
   if (isDayTouch()) {
+    if (isFocused()) dirtyCell(cursor_);
     pressed_cell_ = index;
     // Start the confirmation animation on release so even a long press can
     // be followed by a new contact that cancels a premature release sample.
@@ -778,13 +793,6 @@ void DatePickerBody::onSingleTapUp(XDim x, YDim y) {
   }
   dirtyCell(cursor_);
   cursor_ = index;
-  if (panel_.mode() == DatePickerMode::kDays) {
-    const CivilDay day =
-        GridDay(month(), panel_.session().firstWeekday(), index);
-    transition_from_ = day == panel_.session().draft
-                           ? kNoSelectionTransition
-                           : selectedCell(panel_.session().draft, month());
-  }
   dirtyCell(cursor_);
   requestFocus();
   Widget::onSingleTapUp(x, y);
@@ -831,7 +839,10 @@ void DatePickerBody::onClickAnimationChanged(float) {
   // Keep the departing and arriving cells as separate damage rectangles, so
   // distant selections do not repaint the unchanged dates between them.
   if (transition_from_ >= 0) invalidateInterior(cellBounds(transition_from_));
-  if (getClickAnimation() == nullptr) transition_from_ = kNoSelectionTransition;
+  if (getClickAnimation() == nullptr) {
+    if (pressed_cell_ >= 0 && isFocused()) dirtyCell(cursor_);
+    transition_from_ = kNoSelectionTransition;
+  }
 }
 
 void DatePickerBody::resetCursor() {
@@ -840,7 +851,7 @@ void DatePickerBody::resetCursor() {
   const DatePickerSession& session = panel_.session();
   if (panel_.mode() == DatePickerMode::kDays) {
     const CivilDay month = this->month();
-    dirtyCell(selectedCell(painted_draft_, month));
+    dirtyCell(selectedCell(painted_selection_, month));
     const int offset =
         (kDaysPerWeek + month.dayOfWeek() - session.firstWeekday()) %
         kDaysPerWeek;

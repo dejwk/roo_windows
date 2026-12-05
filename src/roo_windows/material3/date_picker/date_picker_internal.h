@@ -213,7 +213,7 @@ class DatePickerBody final : public SurfaceWidget {
   int16_t cursor_ = 0;
   int8_t pressed_cell_ = kNoCell;
   // A completed paint snapshot collapses repeated edits without a cell bitmap.
-  mutable roo_time::CivilDay painted_draft_;
+  mutable roo_time::CivilDay painted_selection_;
   mutable int16_t painted_cursor_ = kNoCell;
   mutable bool painted_focused_ : 1;
   bool abbreviated_months_ : 1;
