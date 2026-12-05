@@ -11,6 +11,7 @@
 #include "roo_icons/filled/24/action.h"
 #include "roo_icons/filled/24/editor.h"
 #include "roo_icons/filled/24/navigation.h"
+#include "roo_windows/core/application.h"
 #include "roo_windows/core/child_layout.h"
 #include "roo_windows/core/click_animation.h"
 #include "roo_windows/core/paint_context.h"
@@ -25,6 +26,9 @@ using roo_time::CivilDay;
 namespace {
 constexpr int kHeader = Scaled(112);
 constexpr int kFooter = Scaled(64);
+constexpr int kMonthSwipeDistance = Scaled(32);
+constexpr int kMonthSettleMillis = 180;
+constexpr int kMonthSettleFrameMillis = 10;
 
 /// Resolves nominal calendar cells from the live calendar density policy.
 int CellSize(const DatePickerPanel& panel) {
@@ -455,11 +459,17 @@ DatePickerBody::DatePickerBody(ApplicationContext& context,
     : SurfaceWidget(context),
       panel_(panel),
       painted_focused_(false),
-      abbreviated_months_(false) {}
+      abbreviated_months_(false),
+      page_dragging_(false) {}
 
 Color DatePickerBody::background() const { return panel_.background(); }
 
+bool DatePickerBody::isDayTouch() const {
+  return panel_.mode() == DatePickerMode::kDays && isHandlingGesture();
+}
+
 ClickActivationPolicy DatePickerBody::getClickActivationPolicy() const {
+  if (isDayTouch()) return ClickActivationPolicy::kAfterNaturalAnimation;
   return panel_.isDocked() && panel_.mode() == DatePickerMode::kDays
              ? ClickActivationPolicy::kAfterRefreshNoAnimation
              : ClickActivationPolicy::kImmediateContinueAnimation;
@@ -514,10 +524,20 @@ Rect DatePickerBody::cellBounds(int index) const {
 }
 
 void DatePickerBody::paint(PaintContext& ctx) const {
+  paintGrid(ctx, panel_.session().month, false);
+  painted_draft_ = panel_.session().draft;
+  painted_cursor_ = cursor_;
+  painted_focused_ = isFocused();
+}
+
+void DatePickerBody::paintGrid(PaintContext& ctx, CivilDay month,
+                               bool preview) const {
   const DatePickerSession& session = panel_.session();
   const auto& colors = theme().material3Theme().color;
-  bool days = panel_.mode() == DatePickerMode::kDays;
-  const ClickAnimation* animation = getClickAnimation();
+  const bool days = panel_.mode() == DatePickerMode::kDays;
+  const bool full = preview || isInvalidated();
+  const bool focused = !preview && isFocused();
+  const ClickAnimation* animation = preview ? nullptr : getClickAnimation();
   const float raw_progress =
       animation == nullptr ? 1.0f : animation->progress();
   const float progress =
@@ -525,7 +545,7 @@ void DatePickerBody::paint(PaintContext& ctx) const {
   const bool transition =
       days && animation != nullptr && transition_from_ != -2;
 
-  if (days && isInvalidated()) {
+  if (days && full) {
     for (int col = 0; col < 7; ++col) {
       const Rect first = cellBounds(col);
       PaintText(
@@ -536,8 +556,8 @@ void DatePickerBody::paint(PaintContext& ctx) const {
           Rect(first.xMin(), 0, first.xMax(), first.yMin() - 1));
     }
   }
-  const int old_selection = days ? selectedCell(painted_draft_) : -1;
-  const int new_selection = days ? selectedCell(session.draft) : -1;
+  const int old_selection = days ? selectedCell(painted_draft_, month) : -1;
+  const int new_selection = days ? selectedCell(session.draft, month) : -1;
   for (int i = 0; i < cellCount(); ++i) {
     Rect cell = cellBounds(i);
     if (!ctx.localClip().intersects(cell)) continue;
@@ -545,9 +565,8 @@ void DatePickerBody::paint(PaintContext& ctx) const {
     // needs just cells whose selection or keyboard marker changed since paint.
     const bool old_selected = i == old_selection;
     const bool new_selected = i == new_selection;
-    if (!isInvalidated() && old_selected == new_selected &&
-        (painted_focused_ && painted_cursor_ == i) ==
-            (isFocused() && cursor_ == i))
+    if (!full && old_selected == new_selected &&
+        (painted_focused_ && painted_cursor_ == i) == (focused && cursor_ == i))
       continue;
     char number[12];
     roo::string_view text;
@@ -555,9 +574,9 @@ void DatePickerBody::paint(PaintContext& ctx) const {
     bool selected = false;
     bool today = false;
     if (days) {
-      CivilDay day = GridDay(session.month, session.firstWeekday(), i);
+      CivilDay day = GridDay(month, session.firstWeekday(), i);
       if (!day.isValid()) continue;
-      enabled = day.month() == session.month.month() && session.enabled(day);
+      enabled = day.month() == month.month() && session.enabled(day);
       selected = new_selected;
       today = day == session.today();
       std::snprintf(number, sizeof(number), "%d", day.day());
@@ -583,20 +602,60 @@ void DatePickerBody::paint(PaintContext& ctx) const {
     if (!enabled)
       color = AlphaBlend(background(), colors.onSurfaceVariant.withA(97));
     color = SelectionColor(color, colors.onPrimary, selection);
-    const bool feedback = i == cursor_ && (animation != nullptr || isPressed());
+    const int feedback_cell = pressed_cell_ >= 0 ? pressed_cell_ : cursor_;
+    const bool feedback =
+        !preview && i == feedback_cell && (animation != nullptr || isPressed());
     const PressOverlay press =
         feedback ? MakePressFeedback(*this, cell, color) : PressOverlay();
     PaintContext cell_ctx = ctx.clipped(cell);
     PaintCell(cell_ctx, text, cell, color, background(), colors.primary,
-              selection, today, isFocused() && cursor_ == i, CellSize(panel_),
+              selection, today, focused && cursor_ == i, CellSize(panel_),
               feedback ? &press : nullptr);
     cell_ctx.clear();
     ctx.addExclusion(cell);
   }
-  if (isInvalidated()) ctx.clear();
-  painted_draft_ = session.draft;
-  painted_cursor_ = cursor_;
-  painted_focused_ = isFocused();
+  if (full) {
+    ctx.clear();
+    if (preview) ctx.addExclusion(ctx.localClip());
+  }
+}
+
+void DatePickerBody::paintPaging(PaintContext& ctx) const {
+  const auto& viewport = *static_cast<const DatePickerViewport*>(parent());
+  const int span = viewport.width();
+  const int offset = std::clamp<int>(page_offset_, -span, span);
+  const Rect aperture = viewport.bounds();
+  const ScrollPosition scroll = viewport.getScrollPosition();
+  const CivilDay month = panel_.session().month;
+  const int delta = offset < 0 ? 1 : -1;
+  const int incoming_x = offset + delta * span;
+  const int incoming_scroll = delta > 0 ? 0 : std::min(0, span - width());
+  PaintContext visible = ctx.clipped(aperture);
+  visible.setBgcolor(background());
+  {
+    PaintContext page = visible.clipped(aperture.translate(offset, 0))
+                            .translated(offset + scroll.x, scroll.y)
+                            .clipped(bounds());
+    if (!page.empty()) paintGrid(page, month, true);
+  }
+  if (offset != 0) {
+    PaintContext page = visible.clipped(aperture.translate(incoming_x, 0))
+                            .translated(incoming_x + incoming_scroll, scroll.y)
+                            .clipped(bounds());
+    const CivilDay neighbor = ShiftMonth(month, delta);
+    if (!page.empty() && neighbor.isValid()) paintGrid(page, neighbor, true);
+  }
+  visible.clear();
+  ctx.addExclusion(aperture);
+}
+
+void DatePickerViewport::paintChildren(PaintContext& ctx) {
+  const auto* body = static_cast<const DatePickerBody*>(contents());
+  if (body != nullptr && body->isPaging()) {
+    body->paintPaging(ctx);
+  } else {
+    SimpleScrollablePanel::paintChildren(ctx);
+  }
 }
 
 void DatePickerBody::activate(int index) {
@@ -637,23 +696,28 @@ void DatePickerBody::dirtyCell(int index) {
   if (index >= 0 && index < cellCount()) setDirty(cellBounds(index));
 }
 
-int DatePickerBody::selectedCell(CivilDay day) const {
-  const DatePickerSession& session = panel_.session();
-  if (!day.isValid() || MonthStart(day) != session.month) return -1;
-  return (7 + session.month.dayOfWeek() - session.firstWeekday()) % 7 +
+int DatePickerBody::selectedCell(CivilDay day, CivilDay month) const {
+  if (!day.isValid() || MonthStart(day) != month) return -1;
+  return (7 + month.dayOfWeek() - panel_.session().firstWeekday()) % 7 +
          day.day() - 1;
 }
 
 Rect DatePickerBody::getClickFeedbackBounds() const {
-  return cursor_ < 0 ? Rect(0, 0, -1, -1) : cellBounds(cursor_);
+  const int index = pressed_cell_ >= 0 ? pressed_cell_ : cursor_;
+  return index < 0 ? Rect(0, 0, -1, -1) : cellBounds(index);
 }
 
 void DatePickerBody::onShowPress(XDim x, YDim y) {
   const int index = cellAt(x, y);
-  if (!cellEnabled(index)) return;
+  if (isPaging() || !cellEnabled(index)) return;
   panel_.prepareInteraction(*this);
   if (isClicking() && !isPressed()) onCancel();
   transition_from_ = -2;
+  if (isDayTouch()) {
+    pressed_cell_ = index;
+    setPressed(true);
+    return;
+  }
   dirtyCell(cursor_);
   cursor_ = index;
   dirtyCell(cursor_);
@@ -663,20 +727,30 @@ void DatePickerBody::onShowPress(XDim x, YDim y) {
 
 void DatePickerBody::onSingleTapUp(XDim x, YDim y) {
   const int index = cellAt(x, y);
-  if (!cellEnabled(index) || (isPressed() && index != cursor_)) {
+  const int pressed = pressed_cell_ >= 0 ? pressed_cell_ : cursor_;
+  if (isPaging() || !cellEnabled(index) || (isPressed() && index != pressed)) {
     onCancel();
     return;
   }
   panel_.prepareInteraction(*this);
   if (isClicking() && !isPressed()) onCancel();
+  if (isDayTouch()) {
+    pressed_cell_ = index;
+    // Start the confirmation animation on release so even a long press can
+    // be followed by a new contact that cancels a premature release sample.
+    setPressed(false);
+    Widget::onSingleTapUp(x, y);
+    return;
+  }
   dirtyCell(cursor_);
   cursor_ = index;
   if (panel_.mode() == DatePickerMode::kDays) {
     const CivilDay day =
         GridDay(panel_.session().month, panel_.session().firstWeekday(), index);
-    transition_from_ = day == panel_.session().draft
-                           ? -2
-                           : selectedCell(panel_.session().draft);
+    transition_from_ =
+        day == panel_.session().draft
+            ? -2
+            : selectedCell(panel_.session().draft, panel_.session().month);
   }
   dirtyCell(cursor_);
   requestFocus();
@@ -684,7 +758,147 @@ void DatePickerBody::onSingleTapUp(XDim x, YDim y) {
   if (getClickAnimation() == nullptr) onClickAnimationChanged(-1.0f);
 }
 
-void DatePickerBody::onClicked() { activate(cursor_); }
+void DatePickerBody::onClicked() {
+  if (isPaging()) return;
+  if (pressed_cell_ >= 0) {
+    dirtyCell(cursor_);
+    cursor_ = pressed_cell_;
+    pressed_cell_ = -1;
+    requestFocus();
+    dirtyCell(cursor_);
+  }
+  activate(cursor_);
+}
+
+bool DatePickerBody::canPageHorizontally(int dx) const {
+  const auto* viewport = static_cast<const DatePickerViewport*>(parent());
+  if (viewport == nullptr || panel_.mode() != DatePickerMode::kDays)
+    return false;
+  const int min_scroll_x = std::min(0, viewport->width() - width());
+  const int scroll = viewport->getScrollPosition().x;
+  return dx < 0 ? scroll <= min_scroll_x : scroll >= 0;
+}
+
+void DatePickerBody::onDown(XDim, YDim) {
+  onCancel();
+  if (!canPageHorizontally(-1) && !canPageHorizontally(1)) return;
+  // Settle any overscroll left by the previous gesture so that its motion
+  // cannot intercept the new outward swipe before drag ownership is decided.
+  auto& viewport = *static_cast<DatePickerViewport*>(parent());
+  const ScrollPosition scroll = viewport.getScrollPosition();
+  viewport.scrollTo(scroll.x, scroll.y);
+}
+
+DragAxis DatePickerBody::dragAxis() const {
+  return panel_.mode() == DatePickerMode::kDays ? DragAxis::kHorizontal
+                                                : DragAxis::kNone;
+}
+
+DragClaim DatePickerBody::onDragClaim(XDim x, YDim y, XDim total_dx,
+                                      YDim total_dy) {
+  const DragClaim axis = Widget::onDragClaim(x, y, total_dx, total_dy);
+  if (isPaging()) {
+    return axis == DragClaim::kAccept ? axis : DragClaim::kDefer;
+  }
+  if (axis != DragClaim::kAccept) return axis;
+  // A rejected drag goes to the viewport, which owns it through release.
+  return canPageHorizontally(total_dx) ? DragClaim::kAccept
+                                       : DragClaim::kReject;
+}
+
+void DatePickerBody::onDragStart(XDim, YDim) {
+  panel_.prepareInteraction(*this);
+  onCancel();
+  context().animations().cancel(*this, kMonthSettle);
+  page_dragging_ = true;
+  drag_start_offset_ = page_offset_;
+}
+
+void DatePickerBody::onDrag(XDim, YDim, XDim, YDim) {
+  const Application* app = getApplication();
+  if (app == nullptr || !page_dragging_) return;
+  const int span = parent()->width();
+  const CivilDay month = panel_.session().month;
+  const int min =
+      canPageHorizontally(-1) && ShiftMonth(month, 1).isValid() ? -span : 0;
+  const int max =
+      canPageHorizontally(1) && ShiftMonth(month, -1).isValid() ? span : 0;
+  const int dx = app->gesture_detector().xTotalMoveDelta();
+  setPageOffset(std::clamp(drag_start_offset_ + dx, min, max));
+}
+
+void DatePickerBody::onDragFinished(XDim, YDim) {
+  if (!page_dragging_) return;
+  const int delta = std::abs(page_offset_) >= kMonthSwipeDistance
+                        ? (page_offset_ < 0 ? 1 : -1)
+                        : 0;
+  settlePage(delta);
+}
+
+void DatePickerBody::onCancel() {
+  Widget::onCancel();
+  pressed_cell_ = -1;
+  if (page_dragging_) settlePage(0);
+}
+
+void DatePickerBody::applyPendingDayTap() {
+  if (pressed_cell_ < 0 || isPressed() || getClickAnimation() == nullptr)
+    return;
+  const int index = pressed_cell_;
+  onCancel();
+  activate(index);
+}
+
+void DatePickerBody::cancelPaging() {
+  context().animations().cancel(*this, kMonthSettle);
+  page_dragging_ = false;
+  settle_month_delta_ = 0;
+  setPageOffset(0);
+}
+
+void DatePickerBody::setPageOffset(XDim offset) {
+  if (offset == page_offset_) return;
+  page_offset_ = offset;
+  if (parent() != nullptr) parent()->invalidateInterior();
+}
+
+void DatePickerBody::settlePage(int month_delta) {
+  page_dragging_ = false;
+  settle_month_delta_ = month_delta;
+  const int target = -month_delta * parent()->width();
+  AnimationSpec spec = AnimationSpec::Value(
+      page_offset_, target, roo_time::Millis(kMonthSettleMillis));
+  spec.minimum_interval = roo_time::Millis(kMonthSettleFrameMillis);
+  spec.easing.kind = EasingKind::kQuadraticOut;
+  if (page_offset_ == target ||
+      context().animations().start(*this, kMonthSettle, spec) !=
+          AnimationStatus::kOk) {
+    finishPageSettle();
+  }
+}
+
+void DatePickerBody::onAnimationFrame(AnimationTag tag,
+                                      const AnimationSample& sample) {
+  if (tag == kMonthSettle) setPageOffset(std::lround(sample.value));
+}
+
+void DatePickerBody::onAnimationFinished(AnimationTag tag,
+                                         AnimationFinishReason reason) {
+  if (tag == kMonthSettle && reason == AnimationFinishReason::kCompleted) {
+    finishPageSettle();
+  }
+}
+
+void DatePickerBody::finishPageSettle() {
+  const int delta = settle_month_delta_;
+  settle_month_delta_ = 0;
+  setPageOffset(0);
+  if (delta == 0) return;
+  auto& viewport = *static_cast<DatePickerViewport*>(parent());
+  const int x = delta > 0 ? 0 : std::min(0, viewport.width() - width());
+  viewport.scrollTo(x, viewport.getScrollPosition().y);
+  panel_.shiftDisplayedMonth(delta, false);
+}
 
 void DatePickerBody::onClickAnimationChanged(float) {
   // Keep the departing and arriving cells as separate damage rectangles, so
@@ -696,7 +910,7 @@ void DatePickerBody::onClickAnimationChanged(float) {
 void DatePickerBody::resetCursor() {
   dirtyCell(cursor_);
   dirtyCell(painted_cursor_);
-  dirtyCell(selectedCell(painted_draft_));
+  dirtyCell(selectedCell(painted_draft_, panel_.session().month));
   const DatePickerSession& session = panel_.session();
   if (panel_.mode() == DatePickerMode::kDays) {
     int offset = (7 + session.month.dayOfWeek() - session.firstWeekday()) % 7;
@@ -1010,10 +1224,12 @@ void DatePickerPanel::selectMonth(int year, int month) {
 
 void DatePickerPanel::prepareInteraction(Widget& source) {
   if (&source != &header_) header_.onCancel();
+  if (&source == &confirm_ && !isDocked()) body_.applyPendingDayTap();
   if (&source != &body_) body_.onCancel();
 }
 
 void DatePickerPanel::activateHeader(int control) {
+  body_.cancelPaging();
   body_.onCancel();
   if (control == 4) {
     setMode(mode_ == DatePickerMode::kInput ? DatePickerMode::kDays
@@ -1029,21 +1245,25 @@ void DatePickerPanel::activateHeader(int control) {
     requestLayout();
     body_.invalidateInterior();
   } else if (mode_ != DatePickerMode::kInput) {
-    CivilDay next = ShiftMonth(session_.month, control == 0 ? -1 : 1);
-    if (next.isValid()) {
-      session_.month = next;
-      header_.dirtyPart(1);
-      header_.dirtyPart(2);
-      body_.invalidateInterior();
-      reveal_pending_ = true;
-      requestLayout();
-      updateSelection();
-    }
+    shiftDisplayedMonth(control == 0 ? -1 : 1, true);
   }
+}
+
+void DatePickerPanel::shiftDisplayedMonth(int delta, bool reveal_cursor) {
+  const CivilDay next = ShiftMonth(session_.month, delta);
+  if (!next.isValid()) return;
+  session_.month = next;
+  header_.dirtyPart(1);
+  header_.dirtyPart(2);
+  body_.invalidateInterior();
+  reveal_pending_ = reveal_cursor;
+  if (reveal_cursor) requestLayout();
+  updateSelection();
 }
 
 void DatePickerPanel::setMode(DatePickerMode mode) {
   if (isDocked() && mode == DatePickerMode::kInput) return;
+  body_.cancelPaging();
   body_.onCancel();
   if (mode_ == DatePickerMode::kInput && mode != DatePickerMode::kInput &&
       session_.draft.isValid()) {

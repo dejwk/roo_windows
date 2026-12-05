@@ -14,9 +14,46 @@
 #include "roo_windows/material3/date_picker/date_picker_internal.h"
 #include "roo_windows/material3/date_picker/docked_date_picker_field.h"
 
+namespace roo_windows::test {
+struct ApplicationWorkTestAccess {
+  /// Samples and dispatches touch synchronously on the test UI thread.
+  static void PollPointer(Application& app) {
+    app.window_.touch_sensor_.pollOnce();
+    app.window_.gesture_detector_.tick();
+  }
+};
+}  // namespace roo_windows::test
+
 namespace roo_windows::material3 {
 namespace {
 using roo_time::CivilDay;
+
+/// Supplies manually positioned touch samples through the display's input path.
+template <int Width, int Height>
+class ManualTouchDevice : public roo_display::TouchDevice {
+ public:
+  void set(bool down, int x, int y) {
+    down_ = down;
+    x_ = x;
+    y_ = y;
+  }
+
+  roo_display::TouchResult getTouch(roo_display::TouchPoint* points,
+                                    int max_points) override {
+    const roo_time::Uptime now = roo_time::Uptime::Now();
+    if (!down_ || max_points <= 0) return {now, 0};
+    points[0] = {};
+    points[0].x = 4095 * x_ / (Width - 1);
+    points[0].y = 4095 * y_ / (Height - 1);
+    points[0].z = 100;
+    return {now, 1};
+  }
+
+ private:
+  bool down_ = false;
+  int x_ = 0;
+  int y_ = 0;
+};
 
 class WriteCountingDevice final
     : public roo_display::OffscreenDevice<roo_display::Argb4444> {
@@ -114,7 +151,7 @@ class DatePickerRenderSized : public testing::Test {
   DatePickerRenderSized()
       : raster_(Width * Height * 2),
         device_(Width, Height, raster_.data()),
-        display_(device_),
+        display_(device_, touch_),
         environment_(scheduler_, theme_),
         app_(&environment_, display_),
         content_(app_.context()),
@@ -142,6 +179,31 @@ class DatePickerRenderSized : public testing::Test {
   internal::DatePickerBody& body() {
     Widget* viewport = static_cast<Widget&>(panel()).focusChildAt(1);
     return *static_cast<internal::DatePickerBody*>(viewport->focusChildAt(0));
+  }
+
+  SimpleScrollablePanel& viewport() {
+    return *static_cast<SimpleScrollablePanel*>(body().parent());
+  }
+
+  /// Dispatches a touch sample using coordinates relative to the viewport.
+  void touchCalendar(bool down, int x, int y) {
+    touchWidget(viewport(), down, x, y);
+  }
+
+  /// Dispatches a touch sample relative to the given widget.
+  void touchWidget(Widget& widget, bool down, int x, int y) {
+    XDim left;
+    YDim top;
+    widget.getAbsoluteOffset(left, top);
+    touch_.set(down, left + x, top + y);
+    test::ApplicationWorkTestAccess::PollPointer(app_);
+  }
+
+  /// Advances the host clock and draws one animation frame.
+  void frameAfter(int millis) {
+    system_time_lag_ns(static_cast<int64_t>(millis) * 1000000);
+    device_.reset();
+    app_.refresh();
   }
 
   Color pixelAt(int x, int y) const {
@@ -223,6 +285,7 @@ class DatePickerRenderSized : public testing::Test {
 
   std::vector<roo::byte> raster_;
   WriteCountingDevice device_;
+  ManualTouchDevice<Width, Height> touch_;
   roo_display::Display display_;
   roo_scheduler::SchedulingService scheduler_;
   Theme theme_;
@@ -236,12 +299,238 @@ class DatePickerRenderSized : public testing::Test {
 using DatePickerRender = DatePickerRenderSized<400, 576>;
 using DatePickerPortrait = DatePickerRenderSized<240, 320>;
 using DatePickerLandscape = DatePickerRenderSized<320, 240>;
+using DatePickerVerticalOverflow = DatePickerRenderSized<400, 320>;
 using DatePickerMinimum = DatePickerRenderSized<240, 240>;
 using DatePickerUneven = DatePickerRenderSized<257, 321>;
 using DatePickerTiny = DatePickerRenderSized<200, 200>;
 
 // Verifies a portrait calendar fits and all cell edges select the right date.
 TEST_F(DatePickerPortrait, FittedCalendar) { expectFittedCalendar(); }
+
+// Verifies the two months follow the drag, ease out after release, and preserve
+// the draft while settling each pixel once in every repaint.
+TEST_F(DatePickerPortrait, FittedDaysSwipeToAdjacentMonths) {
+  open();
+  expectSingleWrites();
+  const CivilDay selected = panel().session().draft;
+  const CivilDay february = CivilDay::FromYmd(2024, 2, 1);
+  const CivilDay march = CivilDay::FromYmd(2024, 3, 1);
+  const std::vector<roo::byte> initial = raster_;
+  const int x = viewport().width() * 3 / 4;
+  const int y = viewport().height() / 2;
+
+  touchCalendar(true, x, y);
+  system_time_lag_ns(120000000);
+  app_.gesture_detector().tick();
+  ASSERT_TRUE(body().isPressed());
+  touchCalendar(true, x - 80, y);
+  EXPECT_FALSE(body().isPressed());
+  EXPECT_FALSE(body().isClicking());
+  EXPECT_EQ(february, picker_.displayedMonth());
+  frameAfter(0);
+  expectSingleWrites();
+  EXPECT_NE(initial, raster_);
+  const std::vector<roo::byte> dragged = raster_;
+  const int incoming_width = -app_.gesture_detector().xTotalMoveDelta();
+  ASSERT_GT(incoming_width, 0);
+  panel().invalidateInterior();
+  frameAfter(0);
+  expectSingleWrites();
+  EXPECT_EQ(dragged, raster_);
+
+  touchCalendar(false, x - 80, y);
+  frameAfter(0);
+  frameAfter(65);
+  expectSingleWrites();
+  EXPECT_NE(dragged, raster_);
+  EXPECT_EQ(february, picker_.displayedMonth());
+  EXPECT_EQ(selected, panel().session().draft);
+  frameAfter(200);
+  EXPECT_EQ(march, picker_.displayedMonth());
+  EXPECT_EQ(selected, panel().session().draft);
+  expectSingleWrites();
+
+  // Compare the revealed March rows with the same pixels at rest. The first
+  // rows are excluded because keyboard focus is only drawn on a settled month.
+  XDim left;
+  YDim top;
+  viewport().getAbsoluteOffset(left, top);
+  const int row_bytes = 240 * 2;
+  for (int row = top + viewport().height() / 2; row < top + viewport().height();
+       ++row) {
+    const auto at_rest = raster_.begin() + row * row_bytes + left * 2;
+    const auto in_motion = dragged.begin() + row * row_bytes +
+                           (left + viewport().width() - incoming_width) * 2;
+    EXPECT_TRUE(std::equal(at_rest, at_rest + incoming_width * 2, in_motion));
+  }
+
+  touchCalendar(true, x - 80, y);
+  touchCalendar(true, x, y);
+  touchCalendar(false, x, y);
+  frameAfter(0);
+  frameAfter(200);
+  EXPECT_EQ(february, picker_.displayedMonth());
+  EXPECT_EQ(selected, panel().session().draft);
+  expectSingleWrites();
+  const std::vector<roo::byte> returned = raster_;
+
+  device_.reset();
+  panel().invalidateInterior();
+  app_.refresh();
+  expectSingleWrites();
+  EXPECT_EQ(returned, raster_);
+}
+
+// Verifies a brief release before a swipe cannot select a day, while a genuine
+// tap still selects after its feedback completes.
+TEST_F(DatePickerPortrait, InterruptedDayTapDoesNotSelectDuringSwipe) {
+  open();
+  const CivilDay selected = panel().session().draft;
+  const int x = viewport().width() * 3 / 4;
+  const int y = viewport().height() / 2;
+
+  touchCalendar(true, x, y);
+  frameAfter(120);
+  app_.gesture_detector().tick();
+  ASSERT_TRUE(body().isPressed());
+  frameAfter(400);
+  touchCalendar(false, x, y);
+  frameAfter(0);
+  ASSERT_EQ(selected, panel().session().draft);
+  touchCalendar(true, x, y);
+  touchCalendar(true, x - 80, y);
+  touchCalendar(false, x - 80, y);
+  frameAfter(0);
+  frameAfter(400);
+  EXPECT_EQ(CivilDay::FromYmd(2024, 3, 1), picker_.displayedMonth());
+  EXPECT_EQ(selected, panel().session().draft);
+
+  touchCalendar(true, x, y);
+  touchCalendar(false, x, y);
+  frameAfter(0);
+  frameAfter(400);
+  EXPECT_EQ(3, panel().session().draft.month());
+}
+
+// Verifies tapping OK during day-tap feedback confirms the released date.
+TEST_F(DatePickerRender, ConfirmUsesReleasedDayTap) {
+  open();
+  const CivilDay chosen = CivilDay::FromYmd(2024, 2, 15);
+  const Rect day = body().cellBounds(18);
+  const int x = day.xMin() + day.width() / 2;
+  const int y = day.yMin() + day.height() / 2;
+  touchCalendar(true, x, y);
+  touchCalendar(false, x, y);
+  EXPECT_NE(chosen, panel().session().draft);
+
+  Widget* confirm = static_cast<Widget&>(panel()).focusChildAt(3);
+  ASSERT_NE(nullptr, confirm);
+  touchWidget(*confirm, true, confirm->width() / 2, confirm->height() / 2);
+  touchWidget(*confirm, false, confirm->width() / 2, confirm->height() / 2);
+  frameAfter(0);
+  frameAfter(400);
+  frameAfter(0);
+  EXPECT_FALSE(picker_.isOpen());
+  EXPECT_EQ(chosen, picker_.value());
+}
+
+// Verifies short and canceled drags animate back without changing the draft.
+TEST_F(DatePickerPortrait, ShortAndCanceledDragsDoNotPage) {
+  open();
+  const CivilDay month = picker_.displayedMonth();
+  const CivilDay selected = panel().session().draft;
+  const int x = viewport().width() * 3 / 4;
+  const int y = viewport().height() / 2;
+
+  touchCalendar(true, x, y);
+  touchCalendar(true, x - 20, y);
+  touchCalendar(false, x - 20, y);
+  frameAfter(0);
+  EXPECT_TRUE(body().isPaging());
+  frameAfter(200);
+  EXPECT_FALSE(body().isPaging());
+  EXPECT_EQ(month, picker_.displayedMonth());
+  EXPECT_EQ(selected, panel().session().draft);
+
+  touchCalendar(true, x, y);
+  touchCalendar(true, x - 80, y);
+  app_.gesture_detector().cancel();
+  touchCalendar(false, x - 80, y);
+  frameAfter(0);
+  frameAfter(200);
+  EXPECT_FALSE(body().isPaging());
+  EXPECT_EQ(month, picker_.displayedMonth());
+  EXPECT_EQ(selected, panel().session().draft);
+}
+
+// Verifies panning continues through release after reaching the right edge.
+// A separate outward swipe pages from that edge, even during spring-back.
+TEST_F(DatePickerPortrait, OverflowingDaysPageOnlyOnOutwardEdgeSwipes) {
+  picker_.setShrinkToFit(false);
+  open();
+  const int min_x = viewport().width() - body().width();
+  ASSERT_LT(min_x, 0);
+  const CivilDay february = CivilDay::FromYmd(2024, 2, 1);
+  const CivilDay march = CivilDay::FromYmd(2024, 3, 1);
+  const CivilDay selected = panel().session().draft;
+  const int x = viewport().width() * 3 / 4;
+  const int y = viewport().height() / 2;
+  viewport().scrollTo(0, 0);
+
+  touchCalendar(true, x, y);
+  touchCalendar(true, x - 60, y);
+  EXPECT_LT(viewport().getScrollPosition().x, 0);
+  EXPECT_GT(viewport().getScrollPosition().x, min_x);
+  touchCalendar(true, x - 145, y);
+  EXPECT_LE(viewport().getScrollPosition().x, min_x);
+  touchCalendar(true, x - 150, y);
+  touchCalendar(false, x - 150, y);
+  EXPECT_EQ(february, picker_.displayedMonth());
+
+  touchCalendar(true, x, y);
+  touchCalendar(true, x - 80, y);
+  touchCalendar(false, x - 80, y);
+  frameAfter(0);
+  frameAfter(200);
+  EXPECT_EQ(march, picker_.displayedMonth());
+  EXPECT_EQ(selected, panel().session().draft);
+
+  viewport().scrollTo(0, 0);
+  touchCalendar(true, x - 80, y);
+  touchCalendar(true, x, y);
+  touchCalendar(false, x, y);
+  frameAfter(0);
+  frameAfter(200);
+  EXPECT_EQ(february, picker_.displayedMonth());
+  EXPECT_EQ(selected, panel().session().draft);
+}
+
+// Verifies that horizontal ownership leaves vertical scrolling available when
+// only the height overflows and leaves the year list scrollable.
+TEST_F(DatePickerVerticalOverflow, VerticalDragsStillScroll) {
+  picker_.setShrinkToFit(false);
+  open();
+  ASSERT_LE(body().width(), viewport().width());
+  const CivilDay month = picker_.displayedMonth();
+  const int x = viewport().width() / 2;
+  const int y = viewport().height() * 3 / 4;
+  viewport().scrollToTop();
+  touchCalendar(true, x, y);
+  touchCalendar(true, x, y - 64);
+  EXPECT_LT(viewport().getScrollPosition().y, 0);
+  touchCalendar(false, x, y - 64);
+  EXPECT_EQ(month, picker_.displayedMonth());
+
+  panel().setMode(internal::DatePickerMode::kYears);
+  app_.refresh();
+  viewport().scrollToTop();
+  touchCalendar(true, x, y);
+  touchCalendar(true, x, y - 64);
+  EXPECT_LT(viewport().getScrollPosition().y, 0);
+  touchCalendar(false, x, y - 64);
+  EXPECT_EQ(internal::DatePickerMode::kYears, panel().mode());
+  EXPECT_EQ(month, picker_.displayedMonth());
+}
 
 // Verifies compact chrome leaves room for all six weeks in landscape
 // and keeps the input toggle above the month navigation row.

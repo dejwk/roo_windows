@@ -143,8 +143,9 @@ void setup() {
   form.add(numeric);
   form.add(date_field);
   // This compact display promotes the calendar to full-screen and shrinks its
-  // cells to show the whole month. Set picker.setShrinkToFit(false) or
-  // date_field.setShrinkToFit(false) to keep nominal cells with scrolling.
+  // cells to show the whole month. Swipe left or right to browse months.
+  // Call setShrinkToFit(false) on either picker to keep nominal cells. When
+  // columns overflow, drag to the edge, then swipe again to change months.
   // On a larger display the docked calendar anchors to the field.
   app.addTaskFullScreen(scroller);
   InitDisplay();

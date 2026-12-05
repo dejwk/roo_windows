@@ -107,7 +107,7 @@ class DatePickerBody final : public SurfaceWidget {
   /// Enables the core-owned click controller for the active control.
   bool isClickable() const override { return true; }
 
-  /// Defers docked day acceptance until click settlement can detach the panel.
+  /// Lets real day taps settle before selecting or closing the calendar.
   ClickActivationPolicy getClickActivationPolicy() const override;
 
   /// Limits shared press and click repainting to the active control.
@@ -120,13 +120,46 @@ class DatePickerBody final : public SurfaceWidget {
   void onClicked() override;
 
   /// Accepts tap gestures for arithmetic hit testing.
-  bool supportsTap() const override { return true; }
+  bool supportsTap() const override { return !isPaging(); }
 
   /// Activates the control at the widget-local touch position.
   void onSingleTapUp(XDim x, YDim y) override;
 
   /// Handles cursor movement and activation within the current mode.
   bool onKeyEvent(const KeyEvent& event) override;
+
+  /// Stops residual scroll motion at a day-grid edge before drag arbitration.
+  void onDown(XDim x, YDim y) override;
+
+  /// Offers horizontal month paging only in the day grid.
+  DragAxis dragAxis() const override;
+
+  /// Claims an outward drag at the corresponding horizontal edge.
+  DragClaim onDragClaim(XDim x, YDim y, XDim total_dx, YDim total_dy) override;
+
+  /// Cancels pending press feedback when a swipe takes ownership.
+  void onDragStart(XDim x, YDim y) override;
+
+  /// Moves the visible months with the finger.
+  void onDrag(XDim x, YDim y, XDim dx, YDim dy) override;
+
+  /// Starts settling to the adjacent or current month.
+  void onDragFinished(XDim x, YDim y) override;
+
+  /// Cancels pending tap feedback and settles an interrupted drag back.
+  void onCancel() override;
+
+  /// Reports whether the month grids are displaced from their resting position.
+  bool isPaging() const { return page_offset_ != 0; }
+
+  /// Paints the two visible month slices in the viewport's coordinate space.
+  void paintPaging(PaintContext& ctx) const;
+
+  /// Restores the stationary view before an explicit mode or month change.
+  void cancelPaging();
+
+  /// Applies a released day tap before an explicit confirmation action.
+  void applyPendingDayTap();
 
   /// Paints final foreground and background through the shared clipper.
   void paint(PaintContext& ctx) const override;
@@ -151,8 +184,33 @@ class DatePickerBody final : public SurfaceWidget {
 
  protected:
   Dimensions onMeasure(WidthSpec width, HeightSpec height) override;
+  void onAnimationFrame(AnimationTag tag,
+                        const AnimationSample& sample) override;
+  void onAnimationFinished(AnimationTag tag,
+                           AnimationFinishReason reason) override;
 
  private:
+  static constexpr AnimationTag kMonthSettle = 0;
+
+  /// Reuses day-grid drawing for stationary and moving months.
+  void paintGrid(PaintContext& ctx, roo_time::CivilDay month,
+                 bool preview) const;
+
+  /// Invalidates the viewport when the visible page offset changes.
+  void setPageOffset(XDim offset);
+
+  /// Starts a settle leg and remembers which month it will reveal.
+  void settlePage(int month_delta);
+
+  /// Restores stationary painting and commits a settled month if needed.
+  void finishPageSettle();
+
+  /// Identifies a day tap delivered by the touch dispatcher.
+  bool isDayTouch() const;
+
+  /// Tests whether a horizontal drag points past the current scroll edge.
+  bool canPageHorizontally(int dx) const;
+
   /// Erases a departing selection transition before its retained state is
   /// reset.
   void onClickAnimationChanged(float previous_progress) override;
@@ -161,7 +219,7 @@ class DatePickerBody final : public SurfaceWidget {
   void dirtyCell(int index);
 
   /// Finds a selected day in the current month's grid, or -1 outside it.
-  int selectedCell(roo_time::CivilDay day) const;
+  int selectedCell(roo_time::CivilDay day, roo_time::CivilDay month) const;
 
   /// Returns a cell for a body-local point, or -1 outside the selectable grid.
   int cellAt(XDim x, YDim y) const;
@@ -173,11 +231,16 @@ class DatePickerBody final : public SurfaceWidget {
   void activate(int index);
   DatePickerPanel& panel_;
   int16_t cursor_ = 0;
+  XDim page_offset_ = 0;
+  XDim drag_start_offset_ = 0;
+  int8_t settle_month_delta_ = 0;
+  int8_t pressed_cell_ = -1;
   // A completed paint snapshot collapses repeated edits without a cell bitmap.
   mutable roo_time::CivilDay painted_draft_;
   mutable int16_t painted_cursor_ = -1;
   mutable bool painted_focused_ : 1;
   bool abbreviated_months_ : 1;
+  bool page_dragging_ : 1;
   // -2 means no selection transition; -1 means previously unselected.
   int8_t transition_from_ = -2;
 };
@@ -199,6 +262,9 @@ class DatePickerViewport final : public SimpleScrollablePanel {
   void paint(PaintContext&) const override {}
 
  protected:
+  /// Paints the moving months in place of the stationary child during paging.
+  void paintChildren(PaintContext& ctx) override;
+
   Rect getDirectPaintExclusionBounds() const override { return Rect(); }
 };
 
@@ -261,6 +327,9 @@ class DatePickerPanel final : public Material3Container {
 
   /// Displays another month without changing the draft.
   void selectMonth(int year, int month);
+
+  /// Moves the displayed month while retaining the draft.
+  void shiftDisplayedMonth(int delta, bool reveal_cursor);
 
   /// Parses numeric input and updates validation plus confirmation eligibility.
   void inputChanged();

@@ -182,6 +182,18 @@ month dates. Month selection uses 12 cells. Year selection uses pages of up to
 coordinates for the library's 16-bit geometry instead of allocating or laying
 out thousands of year rows.
 
+Dragging horizontally pans while there are more columns in that direction.
+The viewport keeps ownership through release, even if the drag reaches an
+edge. At the right edge, a new left swipe pages to the next month. At the
+left edge, a new right swipe pages to the previous month. When the whole
+month fits horizontally, both paging directions are available. The current
+and adjacent grids follow the finger and ease out over 180 ms on release.
+A horizontal travel of at least 32 dp settles to the adjacent month. Shorter
+or canceled drags settle back to the current month. The draft stays selected.
+A day press provides feedback, and selection waits for a completed tap to
+settle. A new touch cancels any pending day tap. Vertical drags still scroll
+when there are more rows than fit.
+
 Tab traverses header, body and actions (or the input field). Within the header,
 Left/Right selects a control and Enter/Space activates it. In the body,
 arrows move the cursor, Home/End reach the first/last cell, PageUp/PageDown
@@ -226,14 +238,17 @@ state):
 | Closed `ModalDatePicker` | 36 |
 | Base Material 3 `TextField` | 104 |
 | Closed `DockedDatePickerField` | 132 |
-| Active `DatePickerSession`, including panel | 440 |
-| `DatePickerPanel` (included in session) | 400 |
+| Active `DatePickerSession`, including panel | 448 |
+| `DatePickerPanel` (included in session) | 408 |
 | Header (included in panel) | 32 |
-| Body, including paint snapshot (included in panel) | 40 |
+| Body, including paint snapshot (included in panel) | 44 |
 
 The November 2026 fitting and header changes add zero bytes to these objects
 with the current library dependencies. The fitting option shares packed flag
-storage; header measurement uses existing alignment padding.
+storage, and header measurement uses existing alignment padding. Animated month
+paging adds 8 bytes to the active session, including alignment. The neighboring
+month is painted from the same grid without a second widget or pixel buffer.
+The shared animation registry holds one track during the settle.
 
 Run `benchmarks/material3_date_picker_size_probe.sh COMPILER NM` with sibling
 Roo libraries, or set `ROO_LIBRARIES_ROOT`. This is a target-ABI object-size
