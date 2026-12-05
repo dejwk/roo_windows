@@ -278,6 +278,50 @@ class DatePickerRenderSized : public testing::Test {
     }
   }
 
+  /// Checks the longest month, held year feedback and single-write repaints.
+  void expectYearFeedbackHasHorizontalPadding() {
+    expectSingleWrites();
+
+    const Rect month = header().controlBounds(HeaderControl::kMonth);
+    const Rect year = header().controlBounds(HeaderControl::kYear);
+    const TextStyle& style = header().navigationTextStyle();
+    for (int i = 0; i < internal::kMonthsPerYear; ++i) {
+      const char* name = panel().session().locale().month_standalone_wide[i];
+      EXPECT_EQ(roo::string_view(name), header().monthLabel(i));
+      roo_display::StringViewLabel label(name, style.font(), Color(),
+                                         style.fontOptions());
+      EXPECT_GE(month.width(), label.anchorExtents().width() + Scaled(8))
+          << name;
+    }
+    const roo_display::StringViewLabel label("2026", style.font(), Color(),
+                                             style.fontOptions());
+    const roo_display::Alignment alignment =
+        roo_display::kCenter | roo_display::kMiddle;
+    const roo_display::Offset offset =
+        alignment.resolveOffset(year.asBox(), label.anchorExtents());
+    const roo_display::Box ink =
+        label.extents().translate(offset.dx, offset.dy);
+    const int left = ink.xMin() - Scaled(6);
+    const int right = ink.xMax() + Scaled(6);
+    const int x = year.xMin() + year.width() / 2;
+    const int y = year.yMin() + year.height() / 2;
+    const Color initial_left = localPixel(header(), left, y);
+    const Color initial_right = localPixel(header(), right, y);
+
+    header().onShowPress(x, y);
+    frameAfter(theme_.framework.click.durationMillis * 3 / 4);
+    ASSERT_TRUE(header().isPressed());
+    EXPECT_NE(initial_left, localPixel(header(), left, y));
+    EXPECT_NE(initial_right, localPixel(header(), right, y));
+    expectSingleWrites();
+
+    const std::vector<roo::byte> pressed = raster_;
+    panel().invalidateInterior();
+    frameAfter(0);
+    expectSingleWrites();
+    EXPECT_EQ(pressed, raster_);
+  }
+
   /// Compares the selected glyphs against text drawn on solid selection fill.
   void expectSelectedLabel(const Rect& cell, roo::string_view text,
                            const TextStyle& style) {
@@ -374,6 +418,7 @@ class DatePickerRenderSized : public testing::Test {
 };
 
 using DatePickerRender = DatePickerRenderSized<400, 576>;
+using DatePickerWidePortrait = DatePickerRenderSized<320, 480>;
 using DatePickerPortrait = DatePickerRenderSized<240, 320>;
 using DatePickerLandscape = DatePickerRenderSized<320, 240>;
 using DatePickerVerticalOverflow = DatePickerRenderSized<400, 320>;
@@ -1128,6 +1173,41 @@ TEST_F(DatePickerRender, DockedCalendarRepaintsOnce) {
   app_.refresh();
   expectSingleWrites();
   EXPECT_EQ(dirty, raster_);
+}
+
+// Verifies the docked header fits the longest month and shows held feedback
+// past both sides of the year text, settling each pixel once on each paint.
+TEST_F(DatePickerWidePortrait, DockedYearFeedbackHasHorizontalPadding) {
+  auto source = std::make_unique<DockedDatePickerField>(app_.context(), "Date");
+  DockedDatePickerField& field = *source;
+  field.setDate(CivilDay::FromYmd(2026, 9, 1));
+  field.setCalendarDensity(Density::kMinus3);
+  content_.add(WidgetRef(std::move(source)), Rect(16, 16, 303, 71));
+  app_.refresh();
+  device_.reset();
+  ASSERT_EQ(PresentationStartResult::kStarted, field.openPicker());
+  app_.refresh();
+  ASSERT_TRUE(panel().isDocked());
+  expectYearFeedbackHasHorizontalPadding();
+}
+
+// Verifies the floating modal has room for the longest month and held year
+// feedback at the regular demo density, with a single write per pixel.
+TEST_F(DatePickerWidePortrait, ModalYearFeedbackHasHorizontalPadding) {
+  picker_.setValue(CivilDay::FromYmd(2026, 9, 1));
+  picker_.setDensity(Density::kMinus3);
+  open();
+  ASSERT_TRUE(panel().getBorderStyle().hasRoundedCorners());
+  expectYearFeedbackHasHorizontalPadding();
+}
+
+// Verifies the same feedback and month fit in the compact portrait modal.
+TEST_F(DatePickerPortrait, ModalYearFeedbackHasHorizontalPadding) {
+  picker_.setValue(CivilDay::FromYmd(2026, 9, 1));
+  picker_.setDensity(Density::kMinus5);
+  open();
+  ASSERT_FALSE(panel().getBorderStyle().hasRoundedCorners());
+  expectYearFeedbackHasHorizontalPadding();
 }
 
 #if ROO_WINDOWS_ENABLE_SOFTWARE_KEYBOARD

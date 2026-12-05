@@ -35,6 +35,8 @@ constexpr int kKeyboardHeader = Scaled(28);
 constexpr int kKeyboardFooterMax = Scaled(36);
 constexpr int kKeyboardBottomInset = Scaled(4);
 constexpr int kMonthSwipeDistance = Scaled(32);
+constexpr int kMonthLabelPadding = Scaled(4);
+constexpr int kYearExtraWidth = Scaled(16);
 constexpr int kYearPageSize = 120;
 constexpr int kListColumns = 3;
 constexpr int kMonthListRows = kMonthsPerYear / kListColumns;
@@ -452,11 +454,15 @@ Dimensions DatePickerHeader::onMeasure(WidthSpec width, HeightSpec height) {
                                            Color(), style.fontOptions());
         month_width = std::max<int>(month_width, label.anchorExtents().width());
       }
-      if (month_width + year_width + Scaled(4) <= available) {
-        month_width_ = std::max(1, available - year_width);
-        return Dimensions(
-            w, height.resolveSize(getSuggestedMinimumDimensions().height()));
-      }
+      const int spare =
+          available - month_width - year_width - kMonthLabelPadding;
+      if (spare < 0) continue;
+      // Share spare space between the month and year controls after reserving
+      // room for the longest month label.
+      const int extra_year_width = std::min(spare / 2, kYearExtraWidth);
+      month_width_ = available - year_width - extra_year_width;
+      return Dimensions(
+          w, height.resolveSize(getSuggestedMinimumDimensions().height()));
     }
   }
   navigation_style_ = NavigationStyle::kSmall;
