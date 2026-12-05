@@ -893,6 +893,62 @@ TEST_F(DatePickerVerticalOverflow, VerticalDragsStillScroll) {
   EXPECT_EQ(month, picker_.displayedMonth());
 }
 
+// Verifies a held press can turn into a year scroll without moving the
+// keyboard cursor, and that a subsequent tap still navigates to its year.
+TEST_F(DatePickerPortrait, YearScrollCancelsPressAndKeepsCursor) {
+  device_.setBlitEnabled(false);
+  open();
+  const CivilDay month = picker_.displayedMonth();
+  const CivilDay draft = panel().session().draft;
+  panel().activateHeader(HeaderControl::kYear);
+  frameAfter(0);
+  ASSERT_EQ(internal::DatePickerMode::kYears, panel().mode());
+  ASSERT_TRUE(body().isFocused());
+  expectSingleWrites();
+
+  const int selected = month.year() - panel().firstYear();
+  const int target_year = month.year() + 1;
+  const Rect target = body().cellBounds(selected + 1);
+  const int x = target.xMin() + target.width() / 2;
+  const int y = viewport().height() / 2;
+  const int start_scroll = y - (target.yMin() + target.height() / 2);
+  viewport().scrollTo(0, start_scroll);
+  frameAfter(0);
+  ASSERT_EQ(start_scroll, viewport().getScrollPosition().y);
+
+  touchCalendar(true, x, y);
+  frameAfter(120);
+  app_.gesture_detector().tick();
+  frameAfter(0);
+  ASSERT_TRUE(body().isPressed());
+  EXPECT_EQ(target, body().getClickFeedbackBounds());
+  expectSingleWrites();
+
+  const int dragged_y = y - Scaled(48);
+  touchCalendar(true, x, dragged_y);
+  touchCalendar(false, x, dragged_y);
+  frameAfter(0);
+  expectSingleWrites();
+  EXPECT_LT(viewport().getScrollPosition().y, start_scroll);
+  EXPECT_FALSE(body().isPressed());
+  EXPECT_FALSE(body().isClicking());
+  EXPECT_EQ(body().cellBounds(selected), body().getClickFeedbackBounds());
+  EXPECT_EQ(internal::DatePickerMode::kYears, panel().mode());
+  EXPECT_EQ(month, picker_.displayedMonth());
+  EXPECT_EQ(draft, panel().session().draft);
+
+  viewport().scrollTo(0, start_scroll);
+  frameAfter(0);
+  touchCalendar(true, x, y);
+  touchCalendar(false, x, y);
+  frameAfter(0);
+  expectSingleWrites();
+  EXPECT_EQ(internal::DatePickerMode::kDays, panel().mode());
+  EXPECT_EQ(CivilDay::FromYmd(target_year, month.month(), 1),
+            picker_.displayedMonth());
+  EXPECT_EQ(draft, panel().session().draft);
+}
+
 // Verifies compact chrome leaves room for all six weeks in landscape
 // and keeps the input toggle above the month navigation row.
 TEST_F(DatePickerLandscape, FittedCalendar) {

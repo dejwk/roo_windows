@@ -799,15 +799,12 @@ void DatePickerBody::onShowPress(XDim x, YDim y) {
   panel_.prepareInteraction(*this);
   if (isClicking() && !isPressed()) onCancel();
   transition_from_ = kNoSelectionTransition;
+  // Keep the keyboard cursor until the touch dispatcher accepts a tap.
+  pressed_cell_ = index;
   if (isDayTouch()) {
-    pressed_cell_ = index;
     setPressed(true);
     return;
   }
-  dirtyCell(cursor_);
-  cursor_ = index;
-  dirtyCell(cursor_);
-  requestFocus();
   Widget::onShowPress(x, y);
 }
 
@@ -837,6 +834,7 @@ void DatePickerBody::onSingleTapUp(XDim x, YDim y) {
     Widget::onSingleTapUp(x, y);
     return;
   }
+  pressed_cell_ = kNoCell;
   dirtyCell(cursor_);
   cursor_ = index;
   dirtyCell(cursor_);
@@ -874,8 +872,10 @@ void DatePickerBody::onCancel() {
 }
 
 void DatePickerBody::applyPendingDayTap() {
-  if (pressed_cell_ < 0 || isPressed() || getClickAnimation() == nullptr)
+  if (panel_.mode() != DatePickerMode::kDays || pressed_cell_ < 0 ||
+      isPressed() || getClickAnimation() == nullptr) {
     return;
+  }
   const int index = pressed_cell_;
   onCancel();
   activate(index);
@@ -886,7 +886,10 @@ void DatePickerBody::onClickAnimationChanged(float) {
   // distant selections do not repaint the unchanged dates between them.
   if (transition_from_ >= 0) invalidateInterior(cellBounds(transition_from_));
   if (getClickAnimation() == nullptr) {
-    if (pressed_cell_ >= 0 && isFocused()) dirtyCell(cursor_);
+    if (panel_.mode() == DatePickerMode::kDays && pressed_cell_ >= 0 &&
+        isFocused()) {
+      dirtyCell(cursor_);
+    }
     transition_from_ = kNoSelectionTransition;
   }
 }
