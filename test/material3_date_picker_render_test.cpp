@@ -372,6 +372,34 @@ TEST_F(DatePickerRender, DisabledDatesDoNotAcquireFeedback) {
   }
 }
 
+// Verifies neutral, invalid, and explicitly invalidated numeric input settle
+// each pixel once, including restoring the neutral field after an error.
+TEST_F(DatePickerRender, EmptyInputValidationRepaintsOnce) {
+  picker_.setValue(CivilDay::Invalid());
+  picker_.setEntryMode(DatePickerEntryMode::kInput);
+  open();
+  expectSingleWrites();
+  const std::vector<roo::byte> neutral = raster_;
+
+  device_.reset();
+  panel().input()->setText("02/");
+  app_.refresh();
+  expectSingleWrites();
+  EXPECT_NE(neutral, raster_);
+
+  device_.reset();
+  panel().input()->setText("");
+  app_.refresh();
+  expectSingleWrites();
+  EXPECT_EQ(neutral, raster_);
+
+  device_.reset();
+  panel().invalidateInterior();
+  app_.refresh();
+  expectSingleWrites();
+  EXPECT_EQ(neutral, raster_);
+}
+
 // Verifies a retained draft only gets its selection marker in its own month.
 TEST_F(DatePickerRender, AdjacentMonthHasNoSelectionMarker) {
   const CivilDay selected = CivilDay::FromYmd(2024, 2, 29);

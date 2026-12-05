@@ -214,28 +214,54 @@ TEST_F(DatePickerPresentation, MonthAndYearNavigationPreservesDraft) {
   EXPECT_EQ(leap_day, picker_.value());
 }
 
-// Verifies invalid/incomplete input vetoes confirmation and calendar switching.
-TEST_F(DatePickerPresentation, InputValidationAndModeSwitch) {
+// Verifies an untouched empty field is neutral and can return to the calendar.
+TEST_F(DatePickerPresentation, EmptyInputCanSwitchToCalendar) {
+  picker_.setValue(CivilDay::Invalid());
+  picker_.setToday(CivilDay::FromYmd(2024, 2, 1));
   picker_.setEntryMode(DatePickerEntryMode::kInput);
   open();
   ASSERT_NE(nullptr, panel().input());
+  EXPECT_TRUE(panel().input()->text().empty());
   EXPECT_FALSE(panel().input()->hasError());
-  panel().input()->setText("02/");
-  EXPECT_TRUE(panel().input()->hasError());
   panel().session().accept();
-  EXPECT_TRUE(picker_.isOpen());
-  panel().setMode(DatePickerMode::kDays);
-  EXPECT_EQ(DatePickerMode::kInput, panel().mode());
+  ASSERT_TRUE(picker_.isOpen());
+  panel().activateHeader(4);
+  EXPECT_EQ(DatePickerMode::kDays, panel().mode());
+  EXPECT_FALSE(panel().session().draft.isValid());
+  EXPECT_EQ(CivilDay::FromYmd(2024, 2, 1), picker_.displayedMonth());
+}
+
+// Verifies partial or cleared input disables OK while calendar mode recovers
+// the last valid draft and shows its month.
+TEST_F(DatePickerPresentation, InvalidInputCanRecoverLastValidDate) {
+  const CivilDay leap_day = CivilDay::FromYmd(2024, 2, 29);
+  picker_.setEntryMode(DatePickerEntryMode::kInput);
+  open();
+  TextField* input = panel().input();
+  ASSERT_NE(nullptr, input);
   char text[64];
-  DefaultDateTextCodec().format(CivilDay::FromYmd(2024, 2, 29), text,
-                                sizeof(text));
-  panel().input()->setText(text);
-  EXPECT_FALSE(panel().input()->hasError());
-  panel().setMode(DatePickerMode::kDays);
+  DefaultDateTextCodec().format(leap_day, text, sizeof(text));
+  input->setText(text);
+  EXPECT_FALSE(input->hasError());
+  EXPECT_EQ(leap_day, panel().visibleDraft());
+
+  input->setText("02/");
+  EXPECT_TRUE(input->hasError());
+  EXPECT_FALSE(panel().visibleDraft().isValid());
+  panel().session().accept();
+  ASSERT_TRUE(picker_.isOpen());
+  input->setText("");
+  EXPECT_FALSE(input->hasError());
+  panel().session().accept();
+  ASSERT_TRUE(picker_.isOpen());
+
+  input->setText("02/");
+  panel().activateHeader(4);
   EXPECT_EQ(DatePickerMode::kDays, panel().mode());
   EXPECT_EQ(CivilDay::FromYmd(2024, 2, 1), picker_.displayedMonth());
+  EXPECT_EQ(leap_day, panel().visibleDraft());
   panel().session().accept();
-  EXPECT_EQ(CivilDay::FromYmd(2024, 2, 29), picker_.value());
+  EXPECT_EQ(leap_day, picker_.value());
 }
 
 // Verifies occupied-host rejection preserves the first picker and its draft.

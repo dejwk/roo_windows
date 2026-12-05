@@ -216,7 +216,7 @@ PresentationStartResult DatePickerSession::show(Task& task,
 }
 
 void DatePickerSession::accept() {
-  if (enabled(draft)) finish(PresentationFinishReason::kAction);
+  if (enabled(panel.visibleDraft())) finish(PresentationFinishReason::kAction);
 }
 
 void DatePickerSession::onFinished(PresentationFinishReason reason) {

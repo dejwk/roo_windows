@@ -74,8 +74,9 @@ headers and month grids use the locale's standalone abbreviated month names
 when wide names do not fit. `DatePickerStrings` contains only picker labels.
 English numeric defaults use `MM/DD/YYYY`; `ROO_LANG=ROO_LANG_pl` selects
 `DD.MM.RRRR`. Defaults delegate strict date-only
-parsing and formatting to `roo_time`; partial, impossible, or out-of-bounds
-input disables confirmation and displays a validation error.
+parsing and formatting to `roo_time`. Empty input disables confirmation and
+keeps the field neutral. Partial, impossible, or out-of-bounds input also
+shows a validation error.
 
 ## Session and commit semantics
 
@@ -87,9 +88,9 @@ start with an empty draft. The committed value remains unchanged until OK.
 Day selection updates only the draft. Browsing with the arrows or month/year
 selectors preserves the draft, even when its date is outside the visible month. The
 selection marker appears only in the selected date's own month. Switching
-calendar to input formats
-the draft. Valid input returns to its calendar month; invalid input must be
-corrected before switching back. Cancel and Back remain available.
+calendar to input formats the draft. The calendar toggle is available with
+empty or invalid input. It restores the last valid draft and displays its
+month, or keeps the previously displayed month when there is no draft.
 
 Completion detaches the surface, restores focus, and frees session state
 before delivering exactly one terminal hook: `onAccepted(day)` or

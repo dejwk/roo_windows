@@ -325,12 +325,10 @@ void DatePickerHeader::paint(PaintContext& ctx) const {
               roo_display::kLeft | roo_display::kMiddle);
   if (isInvalidated() || (dirty_parts_ & (1 << 5))) {
     char text[64] = {};
-    if (session.draft.isValid())
-      session.codec().format(session.draft, text, sizeof(text));
+    const CivilDay draft = panel_.visibleDraft();
+    if (draft.isValid()) session.codec().format(draft, text, sizeof(text));
     PaintText(
-        ctx,
-        session.draft.isValid() ? roo::string_view(text)
-                                : roo::string_view("—"),
+        ctx, draft.isValid() ? roo::string_view(text) : roo::string_view("—"),
         navigation_top < Scaled(56) ? text_style_title_large()
                                     : text_style_headline_small(),
         colors.onSurface, bg,
@@ -814,6 +812,7 @@ DatePickerPanel::DatePickerPanel(ApplicationContext& context,
       confirm_(context, *this, true),
       full_screen_(false),
       syncing_input_(false),
+      input_valid_(false),
       reveal_pending_(true),
       focus_pending_(false) {
   attachChild(header_);
@@ -958,7 +957,7 @@ void DatePickerPanel::scrollTo(const Rect& cell) {
 }
 
 void DatePickerPanel::updateSelection() {
-  confirm_.setEnabled(session_.enabled(session_.draft));
+  confirm_.setEnabled(session_.enabled(visibleDraft()));
   body_.resetCursor();
 }
 
@@ -1012,9 +1011,8 @@ void DatePickerPanel::activateHeader(int control) {
 
 void DatePickerPanel::setMode(DatePickerMode mode) {
   body_.onCancel();
-  if (mode_ == DatePickerMode::kInput && mode != DatePickerMode::kInput) {
-    inputChanged();
-    if (!session_.enabled(session_.draft)) return;
+  if (mode_ == DatePickerMode::kInput && mode != DatePickerMode::kInput &&
+      session_.draft.isValid()) {
     session_.month = MonthStart(session_.draft);
   }
   if (mode == DatePickerMode::kInput && !input_) {
@@ -1045,23 +1043,36 @@ void DatePickerPanel::setMode(DatePickerMode mode) {
   viewport_.scrollToTop();
   requestLayout();
   invalidateInterior();
-  updateSelection();
-  if (mode == DatePickerMode::kInput) inputChanged();
+  if (mode == DatePickerMode::kInput) {
+    inputChanged();
+  } else {
+    updateSelection();
+  }
+}
+
+CivilDay DatePickerPanel::visibleDraft() const {
+  return mode_ == DatePickerMode::kInput && !input_valid_ ? CivilDay::Invalid()
+                                                          : session_.draft;
 }
 
 void DatePickerPanel::inputChanged() {
-  if (syncing_input_ || !input_ || mode_ != DatePickerMode::kInput) return;
+  if (syncing_input_ || input_ == nullptr || mode_ != DatePickerMode::kInput) {
+    return;
+  }
+  const CivilDay previous = visibleDraft();
+  const bool empty = input_->text().empty();
   CivilDay parsed;
-  bool valid = session_.codec().parse(input_->text(), parsed).status ==
-                   roo_time::TextStatus::kOk &&
-               session_.enabled(parsed);
-  CivilDay next = valid ? parsed : CivilDay::Invalid();
-  if (session_.draft != next) header_.dirtyPart(5);
-  session_.draft = next;
-  if (valid)
+  input_valid_ = !empty &&
+                 session_.codec().parse(input_->text(), parsed).status ==
+                     roo_time::TextStatus::kOk &&
+                 session_.enabled(parsed);
+  if (input_valid_) session_.draft = parsed;
+  if (previous != visibleDraft()) header_.dirtyPart(5);
+  if (empty || input_valid_) {
     input_->clearError();
-  else
+  } else {
     input_->setErrorText(session_.strings().invalid_date);
+  }
   updateSelection();
 }
 }  // namespace roo_windows::material3::internal

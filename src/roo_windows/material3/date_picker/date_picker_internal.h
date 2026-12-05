@@ -249,8 +249,11 @@ class DatePickerPanel final : public Material3Container {
   /// Dispatches previous, month, year, next or input-toggle activation.
   void activateHeader(int control);
 
-  /// Changes body while preserving one draft; invalid input vetoes departure.
+  /// Changes body and restores the last valid draft when leaving numeric input.
   void setMode(DatePickerMode mode);
+
+  /// Returns the draft shown in the headline and eligible for confirmation.
+  roo_time::CivilDay visibleDraft() const;
 
   /// Updates only an enabled draft date.
   void selectDate(roo_time::CivilDay day);
@@ -332,6 +335,7 @@ class DatePickerPanel final : public Material3Container {
   int16_t first_year_ = 1;
   bool full_screen_ : 1;
   bool syncing_input_ : 1;
+  bool input_valid_ : 1;
   bool reveal_pending_ : 1;
   bool focus_pending_ : 1;
 };
@@ -389,7 +393,7 @@ class DatePickerSession final : public TransientPresentationRegistration {
   /// Returns the explicitly configured today marker.
   roo_time::CivilDay today() const { return owner_.today_; }
 
-  /// Uncommitted selection; invalid means confirmation is disabled.
+  /// Last valid uncommitted selection, retained through incomplete edits.
   roo_time::CivilDay draft;
 
   /// First day of the visible month, independent of the committed value.
