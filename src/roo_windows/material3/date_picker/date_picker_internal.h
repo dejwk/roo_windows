@@ -255,7 +255,7 @@ class DatePickerPanel final : public Material3Container {
   /// Updates only an enabled draft date.
   void selectDate(roo_time::CivilDay day);
 
-  /// Jumps to a month, preserving the day when possible and clearing otherwise.
+  /// Displays another month without changing the draft.
   void selectMonth(int year, int month);
 
   /// Parses numeric input and updates validation plus confirmation eligibility.

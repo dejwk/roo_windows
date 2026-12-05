@@ -523,18 +523,15 @@ void DatePickerBody::paint(PaintContext& ctx) const {
           Rect(first.xMin(), 0, first.xMax(), first.yMin() - 1));
     }
   }
+  const int old_selection = days ? selectedCell(painted_draft_) : -1;
+  const int new_selection = days ? selectedCell(session.draft) : -1;
   for (int i = 0; i < cellCount(); ++i) {
     Rect cell = cellBounds(i);
     if (!ctx.localClip().intersects(cell)) continue;
     // External invalidation repaints all exposed pixels. A state-only repaint
     // needs just cells whose selection or keyboard marker changed since paint.
-    bool old_selected = false;
-    bool new_selected = false;
-    if (days) {
-      CivilDay day = GridDay(session.month, session.firstWeekday(), i);
-      old_selected = day.isValid() && day == painted_draft_;
-      new_selected = day.isValid() && day == session.draft;
-    }
+    const bool old_selected = i == old_selection;
+    const bool new_selected = i == new_selection;
     if (!isInvalidated() && old_selected == new_selected &&
         (painted_focused_ && painted_cursor_ == i) ==
             (isFocused() && cursor_ == i))
@@ -548,7 +545,7 @@ void DatePickerBody::paint(PaintContext& ctx) const {
       CivilDay day = GridDay(session.month, session.firstWeekday(), i);
       if (!day.isValid()) continue;
       enabled = day.month() == session.month.month() && session.enabled(day);
-      selected = day == session.draft;
+      selected = new_selected;
       today = day == session.today();
       std::snprintf(number, sizeof(number), "%d", day.day());
       text = number;
@@ -975,14 +972,8 @@ void DatePickerPanel::selectDate(CivilDay day) {
 void DatePickerPanel::selectMonth(int year, int month) {
   CivilDay next = CivilDay::FromYmd(year, month, 1);
   if (!next.isValid()) return;
-  if (session_.draft.isValid()) {
-    CivilDay candidate = CivilDay::FromYmd(year, month, session_.draft.day());
-    session_.draft =
-        session_.enabled(candidate) ? candidate : CivilDay::Invalid();
-  }
   session_.month = next;
   setMode(DatePickerMode::kDays);
-  updateSelection();
 }
 
 void DatePickerPanel::prepareInteraction(Widget& source) {

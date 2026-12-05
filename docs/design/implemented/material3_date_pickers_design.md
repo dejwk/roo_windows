@@ -84,10 +84,10 @@ focus scope. Opening seeds the visible month from the explicit month, value,
 today, lower bound, upper bound, then January 1970. Invalid or disabled values
 start with an empty draft. The committed value remains unchanged until OK.
 
-Day selection updates only the draft. Previous/next month navigation preserves
-the draft. Explicit month/year selection preserves the day number when it is
-valid and enabled in the destination month; otherwise it clears the draft.
-No silent end-of-month clamping occurs. Switching calendar to input formats
+Day selection updates only the draft. Browsing with the arrows or month/year
+selectors preserves the draft, even when its date is outside the visible month. The
+selection marker appears only in the selected date's own month. Switching
+calendar to input formats
 the draft. Valid input returns to its calendar month; invalid input must be
 corrected before switching back. Cancel and Back remain available.
 

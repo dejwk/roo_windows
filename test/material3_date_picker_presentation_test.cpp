@@ -188,20 +188,30 @@ TEST_F(DatePickerPresentation, DisabledDatesAndBounds) {
   EXPECT_EQ(CivilDay::FromYmd(2024, 1, 12), picker_.value());
 }
 
-// Verifies month jumps preserve a possible day and clear impossible dates.
-TEST_F(DatePickerPresentation, MonthAndYearBodyModes) {
+// Verifies browsing months and years preserves the draft and keeps OK tied
+// to the date actually selected, including across shorter months.
+TEST_F(DatePickerPresentation, MonthAndYearNavigationPreservesDraft) {
+  const CivilDay january = CivilDay::FromYmd(2024, 1, 31);
+  const CivilDay leap_day = CivilDay::FromYmd(2024, 2, 29);
   open();
   panel().setMode(DatePickerMode::kYears);
   EXPECT_EQ(DatePickerMode::kYears, panel().mode());
   EXPECT_EQ(BackResult::kHandled, owner_.requestBack(BackSource::kEscapeKey));
   EXPECT_EQ(DatePickerMode::kDays, panel().mode());
+  panel().setMode(DatePickerMode::kMonths);
   panel().selectMonth(2024, 2);
-  EXPECT_FALSE(panel().session().draft.isValid());
-  panel().selectDate(CivilDay::FromYmd(2024, 2, 29));
+  EXPECT_EQ(CivilDay::FromYmd(2024, 2, 1), picker_.displayedMonth());
+  EXPECT_EQ(january, panel().session().draft);
+  panel().selectDate(leap_day);
+  panel().setMode(DatePickerMode::kYears);
   panel().selectMonth(2025, 2);
-  EXPECT_FALSE(panel().session().draft.isValid());
-  picker_.dismiss();
-  EXPECT_EQ(CivilDay::FromYmd(2024, 1, 31), picker_.value());
+  EXPECT_EQ(CivilDay::FromYmd(2025, 2, 1), picker_.displayedMonth());
+  EXPECT_EQ(leap_day, panel().session().draft);
+  panel().activateHeader(3);
+  EXPECT_EQ(CivilDay::FromYmd(2025, 3, 1), picker_.displayedMonth());
+  EXPECT_EQ(leap_day, panel().session().draft);
+  panel().session().accept();
+  EXPECT_EQ(leap_day, picker_.value());
 }
 
 // Verifies invalid/incomplete input vetoes confirmation and calendar switching.

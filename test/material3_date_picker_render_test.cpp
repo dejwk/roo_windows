@@ -372,6 +372,35 @@ TEST_F(DatePickerRender, DisabledDatesDoNotAcquireFeedback) {
   }
 }
 
+// Verifies a retained draft only gets its selection marker in its own month.
+TEST_F(DatePickerRender, AdjacentMonthHasNoSelectionMarker) {
+  const CivilDay selected = CivilDay::FromYmd(2024, 2, 29);
+  picker_.setValue(selected);
+  open();
+  expectSingleWrites();
+
+  device_.reset();
+  panel().activateHeader(3);
+  app_.refresh();
+  expectSingleWrites();
+  EXPECT_EQ(selected, panel().session().draft);
+  const Color primary = body().theme().material3Theme().color.primary;
+  const roo_display::Argb4444 mode;
+  const Color marker = mode.toArgbColor(mode.fromArgbColor(primary));
+  const int cell =
+      (7 + selected.dayOfWeek() - panel().session().firstWeekday()) % 7;
+  const Rect bounds = body().cellBounds(cell);
+  EXPECT_NE(marker, localPixel(body(), bounds.xMin() + bounds.width() / 2,
+                               bounds.yMin() + Scaled(8)));
+
+  const std::vector<roo::byte> navigated = raster_;
+  device_.reset();
+  panel().invalidateInterior();
+  app_.refresh();
+  expectSingleWrites();
+  EXPECT_EQ(navigated, raster_);
+}
+
 // Verifies a month with no enabled dates has no initial purple cursor marker.
 TEST_F(DatePickerRender, UnavailableMonthHasNoCursorMarker) {
   picker_.setBounds(
