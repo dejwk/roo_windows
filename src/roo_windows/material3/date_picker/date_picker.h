@@ -59,17 +59,21 @@ class ModalDatePicker {
   /// Returns the next session's initial body mode.
   DatePickerEntryMode entryMode() const { return entry_mode_; }
 
-  /// Fills the available calendar area, shrinking cells when needed.
-  /// Enabled by default. Smaller cells have smaller touch targets. Disable to
-  /// retain nominal cells (48 dp at default density) and scroll instead. Set
-  /// while idle.
+  /// Fits the day and month grids to the available calendar area.
+  /// Enabled by default. Smaller cells have smaller touch targets. Disable
+  /// to retain density-adjusted cells (48 dp at default density) and scroll
+  /// overflowing content. The year list always retains its row height and
+  /// scrolls as needed. Set while idle.
   void setShrinkToFit(bool enabled);
 
   /// Returns whether the next calendar fits its available area.
   bool shrinkToFit() const { return shrink_to_fit_; }
 
-  /// Pins calendar spacing and chrome to @p density. Requires an idle picker.
-  /// The default policy inherits the live application theme density.
+  /// Sets the chrome, spacing, and preferred cell sizes to @p density.
+  /// Tighter density leaves more space for the calendar on a constrained
+  /// display and reduces the preferred picker size on a roomy display.
+  /// Selection markers fit the cells after layout. The default policy
+  /// inherits the live application theme density. Set while idle.
   void setDensity(Density density);
 
   /// Restores live application density for future sessions. Requires idle.

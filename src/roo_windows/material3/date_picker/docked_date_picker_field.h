@@ -47,15 +47,17 @@ class DockedDatePickerField : public TextField {
   /// Returns the current or most recently displayed month.
   roo_time::CivilDay displayedMonth() const;
 
-  /// Shrinks the next calendar to fit, matching ModalDatePicker's default.
-  /// Disable to retain nominal scrolling cells. Requires a closed calendar.
+  /// Fits the day and month grids, as in ModalDatePicker::setShrinkToFit().
+  /// Disable to retain density-adjusted cells and scroll overflowing content.
+  /// Requires a closed calendar.
   void setShrinkToFit(bool enabled);
 
   /// Returns whether calendar cells shrink to fit the available area.
   bool shrinkToFit() const { return shrink_to_fit_; }
 
-  /// Pins the calendar's density independently of the source text field.
-  /// The default inherits the live application density. Requires closed.
+  /// Sets the calendar chrome, spacing, and preferred cell sizes independently
+  /// of the source text field. Selection markers fit the laid-out cells.
+  /// The default inherits live application density. Requires a closed calendar.
   void setCalendarDensity(Density density);
 
   /// Restores live application density for the next calendar. Requires closed.

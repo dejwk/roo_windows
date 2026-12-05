@@ -278,6 +278,41 @@ class DatePickerRenderSized : public testing::Test {
     }
   }
 
+  /// Compares the selected glyphs against text drawn on solid selection fill.
+  void expectSelectedLabel(const Rect& cell, roo::string_view text,
+                           const TextStyle& style) {
+    // The full marker can be rounded, so compare just pixels with visible ink.
+    const ColorScheme& colors = theme_.material3Theme().color;
+    const roo_display::Argb4444 mode;
+    const Color primary = mode.toArgbColor(mode.fromArgbColor(colors.primary));
+    const roo_display::Box bounds(0, 0, cell.width() - 1, cell.height() - 1);
+    std::vector<roo::byte> expected_raster(bounds.area() * 2);
+    roo_display::OffscreenDevice<roo_display::Argb4444> expected_device(
+        bounds.width(), bounds.height(), expected_raster.data(), mode);
+    roo_display::Display expected_display(expected_device);
+    expected_display.init(colors.primary);
+    const roo_display::StringViewLabel label(
+        text, style.font(), colors.onPrimary, style.fontOptions());
+    const roo_display::Alignment alignment =
+        roo_display::kCenter | roo_display::kMiddle;
+    const roo_display::Tile expected(&label, bounds, alignment, colors.primary);
+    roo_display::DrawingContext(expected_display).draw(expected);
+    const roo_display::Offset offset =
+        alignment.resolveOffset(bounds, label.anchorExtents());
+    const roo_display::Box ink =
+        label.extents().translate(offset.dx, offset.dy);
+    ASSERT_TRUE(bounds.contains(ink));
+    for (int16_t y = ink.yMin(); y <= ink.yMax(); ++y) {
+      for (int16_t x = ink.xMin(); x <= ink.xMax(); ++x) {
+        Color pixel;
+        expected_device.raster().readColors(&x, &y, 1, &pixel);
+        if (pixel == primary) continue;
+        EXPECT_EQ(pixel, localPixel(body(), cell.xMin() + x, cell.yMin() + y))
+            << "Ink at " << x << ", " << y;
+      }
+    }
+  }
+
   void finishFeedback() {
     system_time_delay_micros((theme_.framework.click.durationMillis + 50) *
                              1000);
@@ -881,6 +916,21 @@ TEST_F(DatePickerTiny, TightDensityFitsTinyDisplay) {
   expectFittedCalendar();
 }
 
+// Verifies the shortest day rows can widen a marker to keep both digits
+// legible.
+TEST_F(DatePickerTiny, TightDayMarkerCoversBothDigits) {
+  picker_.setDensity(Density::kMinus5);
+  picker_.setValue(CivilDay::FromYmd(2024, 2, 29));
+  open();
+  expectSingleWrites();
+
+  const int first_cell = (7 + CivilDay::FromYmd(2024, 2, 1).dayOfWeek() -
+                          panel().session().firstWeekday()) %
+                         7;
+  expectSelectedLabel(body().cellBounds(first_cell + 28), "29",
+                      text_style_label_small());
+}
+
 // Verifies local calendar density admits tiny displays while the rest of the
 // application retains its default density.
 TEST_F(DatePickerTiny, CalendarDensityCanBeTightenedIndependently) {
@@ -1302,15 +1352,33 @@ TEST_F(DatePickerRender, HeaderLabelsFitCompactWidth) {
             header().controlBounds(HeaderControl::kYear).width());
 }
 
-// Verifies the fitted month grid settles each pixel once on entry, cursor
-// movement, and explicit invalidation.
-TEST_F(DatePickerPortrait, MonthGridRepaintsOnce) {
+// Verifies compact chrome leaves room for a larger day circle and for a month
+// marker that covers the whole Jan label, including the bottom of the J.
+// Initial, cursor-dirty, and invalidated paints settle each pixel once.
+TEST_F(DatePickerPortrait, TightCalendarMarkersFitTheirCells) {
+  const CivilDay selected = CivilDay::FromYmd(2024, 1, 14);
+  picker_.setDensity(Density::kMinus5);
+  picker_.setValue(selected);
   open();
+  expectSingleWrites();
+  const ColorScheme& colors = body().theme().material3Theme().color;
+  const roo_display::Argb4444 mode;
+  const Color primary = mode.toArgbColor(mode.fromArgbColor(colors.primary));
+  const int first_cell = (7 + CivilDay::FromYmd(2024, 1, 1).dayOfWeek() -
+                          panel().session().firstWeekday()) %
+                         7;
+  const int selected_cell = first_cell + selected.day() - 1;
+  const Rect day = body().cellBounds(selected_cell);
+  EXPECT_EQ(primary, localPixel(body(), day.xMin() + day.width() / 2,
+                                day.yMin() + Scaled(2)));
+
   panel().setMode(internal::DatePickerMode::kMonths);
   device_.reset();
   app_.refresh();
   expectSingleWrites();
   const std::vector<roo::byte> initial = raster_;
+
+  expectSelectedLabel(body().cellBounds(0), "Jan", text_style_body_medium());
 
   device_.reset();
   ASSERT_TRUE(body().onKeyEvent({KeyPhase::kDown, KeyCode::kRight, 0, 0}));

@@ -36,6 +36,16 @@ constexpr int kWeekdayHeaderRows = 1;
 constexpr int kDayGridRows = kCalendarWeeks + kWeekdayHeaderRows;
 constexpr uint8_t kDirtyHeadline = 1u << static_cast<int>(HeaderControl::kNone);
 
+constexpr int kMarkerInset = (Scaled(2) + 1) / 2;
+constexpr int kDayMarkerMaxDiameter = Scaled(40);
+constexpr int kDayMarkerTextPadding = Scaled(6);
+constexpr int kListMarkerHeight = Scaled(32);
+constexpr int kListMarkerRadius = Scaled(8);
+constexpr int kListMarkerPaddingX = Scaled(8);
+constexpr int kListMarkerPaddingY = Scaled(4);
+constexpr roo_display::Alignment kCellAlignment =
+    roo_display::kCenter | roo_display::kMiddle;
+
 constexpr int FirstYearOnPage(int year) {
   return kFirstCivilYear +
          (year - kFirstCivilYear) / kYearPageSize * kYearPageSize;
@@ -83,21 +93,67 @@ void PaintText(PaintContext& ctx, roo::string_view text, const TextStyle& style,
   ctx.addExclusion(bounds);
 }
 
+struct Marker {
+  Rect bounds;
+  float radius;
+};
+
+/// Sizes day markers from the laid-out cell and fits list markers to the ink.
+Marker MakeCellMarker(const Rect& cell,
+                      const roo_display::StringViewLabel& label, bool days) {
+  const Rect available(cell.xMin() + kMarkerInset, cell.yMin() + kMarkerInset,
+                       cell.xMax() - kMarkerInset, cell.yMax() - kMarkerInset);
+  const int size =
+      std::min<int>({available.width(), available.height(),
+                     days ? kDayMarkerMaxDiameter : kListMarkerHeight});
+  // Keep a circle when it fits the label. Very short day rows can need a
+  // wider capsule to maintain contrast on both digits.
+  const int width =
+      days
+          ? std::min<int>(
+                available.width(),
+                std::max(size, label.extents().width() + kDayMarkerTextPadding))
+          : size;
+  const int left = cell.xMin() + (cell.width() - width) / 2;
+  const int top = cell.yMin() + (cell.height() - size) / 2;
+  const Rect centered(left, top, left + width - 1, top + size - 1);
+  if (days) return {centered, size * 0.5f};
+
+  // Match Tile's alignment so glyph bearings and descenders get padding.
+  const roo_display::Offset offset =
+      kCellAlignment.resolveOffset(cell.asBox(), label.anchorExtents());
+  const Rect ink(label.extents().translate(offset.dx, offset.dy));
+  const Rect padded(
+      ink.xMin() - kListMarkerPaddingX, ink.yMin() - kListMarkerPaddingY,
+      ink.xMax() + kListMarkerPaddingX, ink.yMax() + kListMarkerPaddingY);
+  const Rect bounds =
+      Rect::Intersect(available, Rect::Extent(centered, padded));
+
+  // A corner can curve inward only as far as the ink clearance on one axis.
+  const int clearance_x =
+      std::min(ink.xMin() - bounds.xMin(), bounds.xMax() - ink.xMax());
+  const int clearance_y =
+      std::min(ink.yMin() - bounds.yMin(), bounds.yMax() - ink.yMax());
+  const int radius =
+      std::clamp(std::max(clearance_x, clearance_y), 0, kListMarkerRadius);
+  return {bounds, static_cast<float>(radius)};
+}
+
 /// Composes a rounded marker with its inherited surface in bounded scratch.
 class CellBackground final : public roo_display::Rasterizable {
  public:
-  CellBackground(const Rect& cell, const Rect& marker, Color surface,
+  CellBackground(const Rect& cell, const Marker& marker, Color surface,
                  Color fill, Color outline, int outline_width,
                  const PressOverlay* press = nullptr)
       : cell_(cell.asBox()),
         surface_(surface),
         press_(press),
         marker_(roo_display::SmoothFilledRoundRect(
-            marker.xMin(), marker.yMin(), marker.xMax(), marker.yMax(),
-            marker.height() * 0.5f, fill)),
+            marker.bounds.xMin(), marker.bounds.yMin(), marker.bounds.xMax(),
+            marker.bounds.yMax(), marker.radius, fill)),
         outline_(roo_display::SmoothThickRoundRect(
-            marker.xMin(), marker.yMin(), marker.xMax(), marker.yMax(),
-            marker.height() * 0.5f, outline_width, outline)) {}
+            marker.bounds.xMin(), marker.bounds.yMin(), marker.bounds.xMax(),
+            marker.bounds.yMax(), marker.radius, outline_width, outline)) {}
 
   roo_display::Box extents() const override { return cell_; }
 
@@ -148,13 +204,12 @@ Color SelectionColor(Color from, Color to, float amount) {
 /// Keeps borrowed foreground and background alive through a synchronous draw.
 void PaintComposedControl(PaintContext& ctx,
                           const roo_display::Drawable& foreground,
-                          const Rect& bounds, const Rect& marker,
+                          const Rect& bounds, const Marker& marker,
                           Color background, Color fill, Color outline,
                           int outline_width, const PressOverlay* press) {
   const CellBackground composed(bounds, marker, background, fill, outline,
                                 outline_width, press);
-  roo_display::Tile tile(&foreground, bounds.asBox(),
-                         roo_display::kCenter | roo_display::kMiddle);
+  roo_display::Tile tile(&foreground, bounds.asBox(), kCellAlignment);
   tile.setBackground(&composed);
   // Short bands keep Tile's background filter from allocating raster streams.
   // The borrowed sources stay alive through this synchronous draw only.
@@ -192,8 +247,8 @@ PressOverlay MakePressFeedback(const Widget& widget, const Rect& bounds,
 /// Resolves glyphs, rounded markers, and sampled feedback in one tile.
 void PaintCell(PaintContext& ctx, roo::string_view text, const Rect& cell,
                Color foreground, Color background, Color accent,
-               float selection, bool today, bool focused, int nominal_cell,
-               const PressOverlay* press) {
+               float selection, bool today, bool focused, bool days,
+               int nominal_cell, const PressOverlay* press) {
   const TextStyle& style = CellTextStyle(cell.height(), nominal_cell);
   if (selection == 0.0f && !today && !focused && press == nullptr) {
     PaintText(ctx, text, style, foreground, background, cell);
@@ -201,17 +256,8 @@ void PaintCell(PaintContext& ctx, roo::string_view text, const Rect& cell,
   }
   roo_display::StringViewLabel label(text, style.font(), foreground,
                                      style.fontOptions());
-  const int marker_height =
-      std::min<YDim>(nominal_cell - Scaled(8), cell.height() - Scaled(2));
-  const int marker_width =
-      std::min(cell.width() - Scaled(2),
-               std::max(marker_height, label.extents().width() + Scaled(6)));
-  const int left = cell.xMin() + (cell.width() - marker_width) / 2;
-  const int top = cell.yMin() + (cell.height() - marker_height) / 2;
-  const Rect marker(left, top, left + marker_width - 1,
-                    top + marker_height - 1);
   PaintComposedControl(
-      ctx, label, cell, marker, background,
+      ctx, label, cell, MakeCellMarker(cell, label, days), background,
       SelectionColor(background, accent, selection),
       today || focused ? accent : roo_display::color::Transparent,
       focused ? Scaled(2) : Scaled(1), press);
@@ -227,9 +273,9 @@ void PaintHeaderControl(PaintContext& ctx, const Widget& widget,
   const int x = bounds.xMin() + (bounds.width() - w) / 2;
   const int y = bounds.yMin() + (bounds.height() - h) / 2;
   const PressOverlay press = MakePressFeedback(widget, bounds, foreground);
-  PaintComposedControl(ctx, content, bounds, Rect(x, y, x + w - 1, y + h - 1),
-                       background, background, roo_display::color::Transparent,
-                       0, &press);
+  PaintComposedControl(ctx, content, bounds,
+                       {Rect(x, y, x + w - 1, y + h - 1), h * 0.5f}, background,
+                       background, roo_display::color::Transparent, 0, &press);
 }
 
 /// Makes room for seven compact calendar rows on short displays.
@@ -684,7 +730,7 @@ void DatePickerBody::paint(PaintContext& ctx) const {
         feedback ? MakePressFeedback(*this, cell, color) : PressOverlay();
     PaintContext cell_ctx = ctx.clipped(cell);
     PaintCell(cell_ctx, text, cell, color, background(), colors.primary,
-              selection, today, focused && visible_cursor == i,
+              selection, today, focused && visible_cursor == i, days,
               CellSize(panel_), feedback ? &press : nullptr);
     cell_ctx.clear();
     ctx.addExclusion(cell);

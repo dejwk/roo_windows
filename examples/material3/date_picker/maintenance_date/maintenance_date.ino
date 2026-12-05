@@ -120,8 +120,9 @@ void OpenDate(DatePickerEntryMode mode) {
 }
 
 void setup() {
-  // Compact only the calendars; launch buttons and the source field keep the
-  // application density. Clear these overrides to inherit the live theme.
+  // Use compact picker chrome on the 240 × 320 screen. The default fit policy
+  // uses the remaining space for the day and month grids, and selection markers
+  // adapt to those cells. The launch buttons and field use the theme density.
   picker.setDensity(material3::Density::kMinus5);
   date_field.setCalendarDensity(material3::Density::kMinus5);
 
