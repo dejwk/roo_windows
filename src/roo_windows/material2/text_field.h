@@ -137,10 +137,13 @@ class TextField : public ThemeMixin<Widget>, public internal::TextEditTarget {
   virtual void onEditFinished(bool confirmed) {}
 
   /// Routes a click into `edit()` so tapping the field starts editing.
-  void onClicked() override {
-    if (editable_) edit();
-    Widget::onClicked();
-  }
+  void onClicked() override;
+
+  /// Places the caret at the tapped position and starts editing.
+  void onSingleTapUp(XDim x, YDim y) override;
+
+  /// Discards an unconfirmed tap position.
+  void onCancel() override;
 
   void onFocusChanged(bool focused) override;
   bool onKeyEvent(const KeyEvent& event) override;
@@ -245,6 +248,9 @@ class TextField : public ThemeMixin<Widget>, public internal::TextEditTarget {
   bool editInDestination();
 
  private:
+  /// Measures the painted string including the end caret when it is present.
+  int16_t textAdvance(roo::string_view text, bool starred) const;
+
   Decoration decoration_;
 
   std::string value_;
@@ -254,6 +260,7 @@ class TextField : public ThemeMixin<Widget>, public internal::TextEditTarget {
   roo_display::Color text_color_;
   roo_display::Color highlight_color_;
   roo_display::Alignment alignment_;
+  XDim tap_x_ = -1;
   bool editable_;
 };
 

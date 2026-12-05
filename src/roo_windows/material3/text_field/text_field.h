@@ -154,10 +154,10 @@ class TextField : public SurfaceWidget,
   /// Dispatches a pending affordance or activates the field.
   void onClicked() override;
 
-  /// Selects an occupied owner-local affordance before click settlement.
+  /// Activates a tapped affordance or places the caret in the input.
   void onSingleTapUp(XDim x, YDim y) override;
 
-  /// Clears pending affordance and activation-key state.
+  /// Clears pending touch and activation-key state.
   void onCancel() override;
 
   /// Handles explicit edit activation and active single-line editing keys.
@@ -256,6 +256,7 @@ class TextField : public SurfaceWidget,
   roo::string_view suffix_;
   const MonoIcon* leading_ = nullptr;
   const MonoIcon* trailing_ = nullptr;
+  XDim tap_x_ = -1;
   uint8_t flags_;
 };
 

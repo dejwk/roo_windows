@@ -126,6 +126,27 @@ TEST_F(TextFieldTest, OverflowPaintWritesEachPixelOnce) {
   task.navigation().clear();
 }
 
+// Verifies the caret follows a tap in a centered Material 2 value.
+TEST_F(TextFieldTest, TapPlacesCaretInCenteredValue) {
+  const roo_display::Font& font = material2::font_body1();
+  const roo_display::Alignment alignment =
+      roo_display::kCenter | roo_display::kMiddle;
+  material2::TextField field(context(), font, "", alignment,
+                             material2::TextField::NONE);
+  Task& task = app_.addTask(field, roo_display::Box(0, 0, 179, 29));
+  field.setContent(u8"aé猫");
+  refresh();
+  const int advance =
+      font.getHorizontalStringMetrics(field.content()).advance();
+  const int origin = alignment.h().resolveOffset(0, 179, 0, advance);
+  const int x = origin + font.getHorizontalStringMetrics(u8"aé").advance();
+  field.onSingleTapUp(x, 15);
+  EXPECT_EQ(2, task.textFieldEditor().cursor_position());
+  task.textFieldEditor().rune(U'X');
+  EXPECT_EQ(u8"aéX猫", field.content());
+  task.navigation().clear();
+}
+
 // Verifies abstract target unicode selection and completion.
 TEST_F(TextFieldTest, AbstractTargetUnicodeSelectionAndCompletion) {
   Target target(context());

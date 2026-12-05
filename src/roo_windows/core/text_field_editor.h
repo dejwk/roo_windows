@@ -119,6 +119,10 @@ class TextFieldEditor {
   /// Moves to the end, optionally extending selection from its anchor.
   void moveEnd(bool extend_selection = false);
 
+  /// Clears the selection and moves the caret to the closest glyph boundary.
+  /// @p x is in pixels relative to the rendered text origin before scrolling.
+  void moveCursorToX(int x);
+
   /// Applies a registry sample to the matching active target.
   void applyCursorFrame(internal::TextEditTarget& target,
                         const AnimationSample& sample);

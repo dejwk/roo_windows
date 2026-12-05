@@ -282,6 +282,18 @@ void TextFieldEditor::moveEnd(bool extend_selection) {
   moveCursor(glyphs_.size(), extend_selection);
 }
 
+void TextFieldEditor::moveCursorToX(int x) {
+  int16_t position = 0;
+  int left = 0;
+  for (const GlyphMetrics& glyph : glyphs_) {
+    const int right = glyph.advance();
+    if (x < left + (right - left + 1) / 2) break;
+    left = right;
+    ++position;
+  }
+  moveCursor(position, false);
+}
+
 void TextFieldEditor::del() {
   if (target_ == nullptr) return;
   if (target_->value().empty()) return;

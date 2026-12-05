@@ -72,36 +72,7 @@ void TextField::paint(PaintContext& ctx) const {
                                                decorated_text_ymin - text_ymin,
                                                decorated_text_ymax - text_ymin);
   int16_t available_width = width() - padding.left() - padding.right();
-  int16_t advance_width;
-  if (isEdited()) {
-    // The metrics are captured in the editor.
-    const auto& glyphs = editor().glyphs();
-    advance_width = glyphs.empty() ? 0 : glyphs.back().advance();
-    if (editor().cursor_position() == (int)editor().glyphs().size()) {
-      // Leave two pixels for the cursor at the end of text.
-      advance_width += 2;
-    }
-  } else if (!text.empty()) {
-    // Calculate the glyph metrics now.
-    if (starred) {
-      // Calculate the bounds as-if the string is all-star.
-      GlyphMetrics metrics;
-      font_.getGlyphMetrics('*', FontLayout::kHorizontal, &metrics);
-      roo_io::Utf8Decoder decoder(text);
-      int length = 0;
-      char32_t ignored;
-      while (decoder.next(ignored)) {
-        ++length;
-      }
-      advance_width = metrics.advance() * (length - 1);
-    } else {
-      // Calculate the bounds based on the actual string content.
-      GlyphMetrics metrics = font_.getHorizontalStringMetrics(text);
-      advance_width = metrics.advance();
-    }
-  } else {
-    advance_width = 0;
-  }
+  const int16_t advance_width = textAdvance(text, starred);
   bool is_x_offset = (advance_width > available_width);
   int16_t highlight_xmin = 0;
   int16_t highlight_xmax = -1;
@@ -172,6 +143,61 @@ void TextField::paint(PaintContext& ctx) const {
   if (isInvalidated() && min_y_undrawn < height()) {
     canvas.clearRect(0, min_y_undrawn, width() - 1, height() - 1);
   }
+}
+
+int16_t TextField::textAdvance(roo::string_view text, bool starred) const {
+  if (isEdited()) {
+    const std::vector<GlyphMetrics>& glyphs = editor().glyphs();
+    const int16_t advance = glyphs.empty() ? 0 : glyphs.back().advance();
+    // Leave room for the caret at the end of the string.
+    return editor().cursor_position() == static_cast<int>(glyphs.size())
+               ? advance + 2
+               : advance;
+  }
+  if (text.empty()) return 0;
+  if (!starred) return font_.getHorizontalStringMetrics(text).advance();
+  GlyphMetrics metrics;
+  font_.getGlyphMetrics('*', FontLayout::kHorizontal, &metrics);
+  roo_io::Utf8Decoder decoder(text);
+  int length = 0;
+  char32_t ignored;
+  while (decoder.next(ignored)) ++length;
+  return metrics.advance() * (length - 1);
+}
+
+void TextField::onClicked() {
+  const XDim tap_x = tap_x_;
+  tap_x_ = -1;
+  if (editable_) {
+    int text_x = tap_x;
+    if (tap_x >= 0 && getTask() != nullptr) {
+      text_x -= adjustAlignment(alignment_)
+                    .h()
+                    .resolveOffset<XDim>(0, width() - 1, 0,
+                                         textAdvance(value_, isStarred()));
+      text_x -= editor().draw_xoffset();
+    }
+    edit();
+    if (tap_x >= 0 && isEdited()) editor().moveCursorToX(text_x);
+  }
+  Widget::onClicked();
+}
+
+void TextField::onSingleTapUp(XDim x, YDim y) {
+  if (!isClickable() || getMainWindow() == nullptr) return;
+  tap_x_ = x;
+  if (getClickActivationPolicy() !=
+      ClickActivationPolicy::kImmediateNoAnimation) {
+    Widget::onSingleTapUp(x, y);
+    return;
+  }
+  setPressed(false);
+  onClicked();
+}
+
+void TextField::onCancel() {
+  tap_x_ = -1;
+  Widget::onCancel();
 }
 
 void TextField::onFocusChanged(bool focused) {

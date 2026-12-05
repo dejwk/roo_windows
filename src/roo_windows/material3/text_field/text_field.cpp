@@ -537,6 +537,8 @@ void TextField::edit() {
 void TextField::onClicked() {
   uint8_t tapped = flags_ & (kLeadingTap | kTrailingTap);
   flags_ &= ~(kLeadingTap | kTrailingTap);
+  const XDim tap_x = tap_x_;
+  tap_x_ = -1;
   if (!isEnabled()) {
     return;
   }
@@ -547,14 +549,23 @@ void TextField::onClicked() {
     return;
   }
   if (!readOnly()) {
+    int text_x = tap_x;
+    if (tap_x >= 0) {
+      text_x -= slots().viewport.xMin();
+      if (isEdited()) text_x -= getTask()->textFieldEditor().draw_xoffset();
+    }
     edit();
+    if (tap_x >= 0 && isEdited()) {
+      getTask()->textFieldEditor().moveCursorToX(text_x);
+    }
   }
   Widget::onClicked();
 }
 
 void TextField::onSingleTapUp(XDim x, YDim y) {
   Slots s = slots();
-  if (!s.container.contains(x, y)) {
+  if (!isClickable() || getMainWindow() == nullptr ||
+      !s.container.contains(x, y)) {
     return;
   }
   flags_ &= ~(kLeadingTap | kTrailingTap);
@@ -570,11 +581,21 @@ void TextField::onSingleTapUp(XDim x, YDim y) {
   } else if (hit(s.trailing)) {
     flags_ |= kTrailingTap;
   }
-  Widget::onSingleTapUp(x, y);
+  tap_x_ = x;
+  if (getClickActivationPolicy() !=
+      ClickActivationPolicy::kImmediateNoAnimation) {
+    Widget::onSingleTapUp(x, y);
+    return;
+  }
+  // The field has no click animation to settle. A preceding control can
+  // still be animating while this tap is ready to start editing.
+  setPressed(false);
+  onClicked();
 }
 
 void TextField::onCancel() {
   flags_ &= ~(kLeadingTap | kTrailingTap | kActivationKey);
+  tap_x_ = -1;
   Widget::onCancel();
 }
 

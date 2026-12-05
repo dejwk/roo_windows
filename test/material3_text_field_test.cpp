@@ -105,6 +105,42 @@ TEST_F(Material3TextFieldTest, DisabledSlotBackgroundMatchesContainer) {
   EXPECT_EQ(pixelAt(8, 36), pixelAt(210, 36));
   task.navigation().clear();
 }
+// Verifies taps resolve glyph boundaries in both an idle field with a prefix
+// and an active field with a scrolled viewport and a selection.
+TEST_F(Material3TextFieldTest, TapPlacesCaretInVisibleText) {
+  Field field(context(), "Name", TextFieldVariant::kOutlined);
+  Task& task = app_.addTask(field, roo_display::Box(0, 0, 239, 119));
+  field.setPrefixText("ID ");
+  field.setText(u8"aé猫");
+  refresh();
+
+  const TextStyle& style = text_style_body_large();
+  const auto advance = [&](roo::string_view text) {
+    return style.font()
+        .getHorizontalStringMetrics(text, style.fontOptions())
+        .advance();
+  };
+  const int origin = Scaled(16) + advance("ID ");
+  field.onSingleTapUp(origin + advance(u8"aé"), Scaled(28));
+  ASSERT_TRUE(field.isEdited());
+  TextFieldEditor& editor = task.textFieldEditor();
+  EXPECT_EQ(2, editor.cursor_position());
+  editor.rune(U'X');
+  EXPECT_EQ(u8"aéX猫", field.text());
+
+  field.setText("A long value which scrolls horizontally in the input field");
+  ASSERT_LT(editor.draw_xoffset(), 0);
+  const int end = editor.glyphs().size();
+  editor.setSelection(end - 6, end);
+  const int caret = end - 4;
+  const int x =
+      origin + editor.draw_xoffset() + editor.glyphs()[caret - 1].advance();
+  field.onSingleTapUp(x, Scaled(28));
+  EXPECT_EQ(caret, editor.cursor_position());
+  EXPECT_FALSE(editor.has_selection());
+  task.navigation().clear();
+}
+
 // Verifies scroll and dirty caret equal full repaint.
 TEST_F(Material3TextFieldTest, ScrollAndDirtyCaretEqualFullRepaint) {
   Field field(context(), "Label", TextFieldVariant::kOutlined);
