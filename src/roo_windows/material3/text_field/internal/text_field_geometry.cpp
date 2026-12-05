@@ -80,7 +80,10 @@ TextFieldSlots ResolveTextFieldSlots(const TextFieldSlotInput& input,
   }
   if (floating) {
     int ly = input.outlined ? 0 : ty - input.metrics.small_height;
-    int lw = std::min(std::max(0, right - left), input.label_width);
+    // The outline label occupies the top edge, above the trailing affordance.
+    const int label_right =
+        input.outlined ? input.bounds.width() - Scaled(16) : right;
+    int lw = std::min(std::max(0, label_right - left), input.label_width);
     s.label =
         Rect(left, ly, left + lw - 1, ly + input.metrics.small_height - 1);
   } else {

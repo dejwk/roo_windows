@@ -279,13 +279,25 @@ TextField::Slots TextField::slots() const {
   const TextStyle& body = text_style_body_large();
   const TextStyle& small = text_style_body_small();
   bool floating = floated();
+  const bool outlined = (flags_ & kOutlined) != 0;
+  int label_width = 0;
+  if (floating) {
+    const roo_display::GlyphMetrics metrics =
+        small.font().getHorizontalStringMetrics(label_, small.fontOptions());
+    label_width = metrics.advance();
+    if (outlined) {
+      const roo_display::Box ink = metrics.screen_extents();
+      label_width =
+          std::max(label_width, ink.xMax() + 1) - std::min<int>(0, ink.xMin());
+    }
+  }
   internal::TextFieldSlotInput input{
       {width(), height()},
-      variant() == TextFieldVariant::kOutlined,
+      outlined,
       floating,
       layoutDirection() == LayoutDirection::kRightToLeft,
       contentMetrics(),
-      floating ? TextWidth(label_, small) : 0,
+      label_width,
       floating ? TextWidth(prefix_, body) : 0,
       floating ? TextWidth(suffix_, body) : 0};
   return internal::ResolveTextFieldSlots(
@@ -329,16 +341,7 @@ void TextField::paint(PaintContext& ctx) const {
   const TextStyle& body = text_style_body_large();
   const TextStyle& small = text_style_body_small();
   if (floated()) {
-    Rect label = s.label;
-    if (outlined && !label.empty()) {
-      label = Rect::Intersect(bounds(),
-                              Rect(label.xMin() - kTokens.notch, label.yMin(),
-                                   label.xMax() + kTokens.notch, label.yMax()));
-    }
-    // Notch background and label settle together before the outline.
-    if (outlined && !label.empty()) {
-      PaintContext part = ctx.clipped(label);
-      part.setBgcolor(ancestor);
+    if (outlined && !s.label.empty()) {
       StringViewLabel caption(label_, small.font(), label_color,
                               small.fontOptions());
       // Match TextLabel: center the font ascent on the stroke. Descenders
@@ -347,12 +350,31 @@ void TextField::paint(PaintContext& ctx) const {
                        ? kTokens.focus_stroke
                        : kTokens.idle_stroke;
       int baseline = s.container.yMin() + CenteredBaseline(small, stroke);
+      const Box ink = caption.extents();
+      const int advance = caption.metrics().advance();
+      const HAlign horizontal =
+          right_to_left
+              ? kRight.shiftBy(std::min<int>(0, advance - 1 - ink.xMax()))
+              : kLeft.shiftBy(-std::min<int>(0, ink.xMin()));
+      const Rect label = Rect::Intersect(
+          bounds(), Rect(s.label.xMin(), s.label.yMin(), s.label.xMax(),
+                         std::max<int>(s.label.yMax(), baseline + ink.yMax())));
+      PaintContext part = ctx.clipped(label);
+      part.setBgcolor(ancestor);
       part.drawTiled(
           caption, label,
-          kCenter | kBaseline.toTop().shiftBy(baseline - label.yMin()));
+          horizontal | kBaseline.toTop().shiftBy(baseline - label.yMin()));
       ctx.addExclusion(label);
+
+      // Settle the gap on both sides separately so even clipped text has
+      // clearance from the outline.
+      const Rect notch = Rect::Intersect(
+          bounds(), Rect(label.xMin() - kTokens.notch, label.yMin(),
+                         label.xMax() + kTokens.notch, label.yMax()));
+      ctx.clipped(notch).clear();
+      ctx.addExclusion(notch);
     } else {
-      DrawText(ctx, label_, small, label, label_color, fill, right_to_left);
+      DrawText(ctx, label_, small, s.label, label_color, fill, right_to_left);
     }
     DrawText(ctx, prefix_, body, s.prefix, secondary, fill, right_to_left);
     DrawText(ctx, suffix_, body, s.suffix, secondary, fill, right_to_left);

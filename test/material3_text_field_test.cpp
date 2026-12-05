@@ -427,6 +427,51 @@ class FieldBackdrop : public Panel {
   }
 };
 
+// Verifies a floating label has room above the trailing icon and retains a
+// clear margin from the outline during initial, focus, and invalidated paints.
+TEST(Material3TextFieldPaint, OutlineClearsLabelAboveTrailingIcon) {
+  std::vector<roo::byte> pixels(280 * 180 * 2);
+  FieldDisplay device(pixels.data());
+  roo_display::Display display(device);
+  roo_scheduler::SchedulingService scheduler;
+  Environment env(scheduler);
+  Application app(&env, display);
+  Field field(app.context(), "Maintenance date", TextFieldVariant::kOutlined);
+  field.setText("10/01/2026");
+  field.setErrorText("Invalid date");
+  FieldBackdrop backdrop(app.context(), field);
+  app.refresh();
+  Task& task = app.addTask(backdrop, roo_display::Box(0, 0, 172, 119));
+  const TextStyle& style = text_style_body_small();
+  const int advance =
+      style.font()
+          .getHorizontalStringMetrics("Maintenance date", style.fontOptions())
+          .advance();
+  for (bool focused : {false, true}) {
+    device.reset();
+    if (focused) {
+      ASSERT_TRUE(field.requestFocus());
+    }
+    app.refresh();
+    EXPECT_LE(*std::max_element(device.writes.begin(), device.writes.end()), 1);
+    XDim left;
+    YDim top;
+    field.getAbsoluteOffset(left, top);
+    int16_t gap_x = left + Scaled(16) + advance + 1;
+    int16_t outline_y = top + style.lineHeight() / 2;
+    Color gap;
+    device.raster().readColors(&gap_x, &outline_y, 1, &gap);
+    EXPECT_EQ(test_support::QuantizeToArgb4444(backdrop.background()), gap);
+    const std::vector<roo::byte> incremental = pixels;
+    device.reset();
+    backdrop.invalidateInterior();
+    app.refresh();
+    EXPECT_LE(*std::max_element(device.writes.begin(), device.writes.end()), 1);
+    EXPECT_EQ(incremental, pixels);
+  }
+  task.navigation().clear();
+}
+
 // Verifies full and dirty paint emit each pixel at most once, and shrinking
 // the assistive row restores the ancestor surface without stale label/notch
 // ink.
