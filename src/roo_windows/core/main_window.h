@@ -101,20 +101,16 @@ class MainWindow : public Container {
   const Widget& getChild(int idx) const override {
     int task_count = static_cast<int>(tasks_.size());
     if (idx < task_count) return *tasks_[idx];
-    idx -= task_count;
-    int popup_count = static_cast<int>(popups_.size());
-    if (idx < popup_count) return *popups_[idx];
-    idx -= popup_count;
+    idx = orderedPopupIndex(idx - task_count);
+    if (idx < static_cast<int>(popups_.size())) return *popups_[idx];
     return host_layer_;
   }
 
   Widget& getChild(int idx) override {
     int task_count = static_cast<int>(tasks_.size());
     if (idx < task_count) return *tasks_[idx];
-    idx -= task_count;
-    int popup_count = static_cast<int>(popups_.size());
-    if (idx < popup_count) return *popups_[idx];
-    idx -= popup_count;
+    idx = orderedPopupIndex(idx - task_count);
+    if (idx < static_cast<int>(popups_.size())) return *popups_[idx];
     return host_layer_;
   }
 
@@ -152,6 +148,13 @@ class MainWindow : public Container {
 
   void attachTransientHostLayer();
   void detachTransientHostLayer();
+
+  /// Updates the keyboard layer when the active editor or hosted scope changes.
+  /// Invalidates the keyboard's footprint when its visible stacking changes.
+  void updateKeyboardStacking();
+
+  /// Maps the requested popup position through the current keyboard layer.
+  int orderedPopupIndex(int index) const;
 
   /// Cancels Enter/Space activation armed in any task covered by the host.
   void cancelTaskKeyActivationForDisplayCoverage();
@@ -213,6 +216,10 @@ class MainWindow : public Container {
   internal::DamageRegion pending_damage_;
 
   bool initialized_ = false;
+
+#if ROO_WINDOWS_ENABLE_SOFTWARE_KEYBOARD
+  bool keyboard_above_host_ = false;
+#endif
 
   Scrim scrim_;
 

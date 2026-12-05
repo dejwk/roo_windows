@@ -431,6 +431,51 @@ TEST_F(HostTest, ConfirmedClickIsDeliveredBeforeDeferredExternalClose) {
   EXPECT_EQ(PresentationFinishReason::kCancel, registration.detach_reason);
 }
 
+#if ROO_WINDOWS_ENABLE_SOFTWARE_KEYBOARD
+// Verifies the keyboard layer exposes the hosted backdrop as soon as the
+// host disables input, even while the keyboard stays visible for that frame.
+TEST_F(HostTest, KeyboardRestacksBeforeDeferredHostCloses) {
+  TestPanel root(app_.context());
+  FocusScope scope;
+  TestRegistration registration;
+  PaintClipBox backdrop(app_.context(), roo_display::color::Red,
+                        Dimensions(64, 48));
+  material2::TextField field(app_.context(), material2::font_body1(), "",
+                             roo_display::kLeft, material2::TextField::NONE);
+  FinishingClickWidget action(
+      app_.context(), registration,
+      ClickActivationPolicy::kImmediateContinueAnimation);
+  root.add(WidgetRef(backdrop), Rect(0, 0, 63, 47));
+  root.add(WidgetRef(field), Rect(0, 0, 31, 15));
+  root.add(WidgetRef(action), Rect(40, 0, 47, 7));
+  root.preferred_ = &field;
+  ASSERT_EQ(PresentationStartResult::kStarted,
+            host_.show(registration, owner_, root, Rect(0, 0, 63, 47), scope,
+                       kTransparentReject));
+  app_.refresh();
+  const Color exposed = pixelAt(63, 47);
+  EXPECT_EQ(QuantizeToArgb4444(roo_display::color::Red), exposed);
+
+  field.edit();
+  app_.refresh();
+  const Widget& keyboard = app_.keyboard().getContents();
+  ASSERT_TRUE(keyboard.isVisible());
+  ASSERT_NE(exposed, pixelAt(63, 47));
+
+  action.onShowPress(3, 3);
+  registration.finish(PresentationFinishReason::kCancel);
+  ASSERT_EQ(TransientPresentationState::kFinishing, registration.state());
+  app_.refresh();
+  EXPECT_TRUE(keyboard.isVisible());
+  EXPECT_EQ(TransientPresentationState::kFinishing, registration.state());
+  EXPECT_EQ(exposed, pixelAt(63, 47));
+
+  app_.refresh();
+  EXPECT_FALSE(registration.isActive());
+  EXPECT_FALSE(keyboard.isVisible());
+}
+#endif
+
 TEST_F(HostTest, UnconfirmedClickGetsFinalFrameWithoutSemanticDelivery) {
   TestPanel root(app_.context());
   FocusScope scope;

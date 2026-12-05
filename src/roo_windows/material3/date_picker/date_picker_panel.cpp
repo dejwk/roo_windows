@@ -28,6 +28,9 @@ using HeaderControl = DatePickerHeader::Control;
 
 constexpr int kHeader = Scaled(112);
 constexpr int kFooter = Scaled(64);
+constexpr int kKeyboardHeader = Scaled(28);
+constexpr int kKeyboardFooterMax = Scaled(36);
+constexpr int kKeyboardBottomInset = Scaled(4);
 constexpr int kMonthSwipeDistance = Scaled(32);
 constexpr int kYearPageSize = 120;
 constexpr int kListColumns = 3;
@@ -299,6 +302,39 @@ int BottomInset(const DatePickerPanel& panel, bool shrink, int height) {
              : InsetSize(panel);
 }
 
+struct VerticalLayout {
+  int height;
+  int header;
+  int footer;
+  int bottom_inset;
+};
+
+/// Keeps the input and actions in the portion above the on-screen keyboard.
+VerticalLayout ResolveVerticalLayout(DatePickerPanel& panel, int height) {
+#if ROO_WINDOWS_ENABLE_SOFTWARE_KEYBOARD
+  const Task* task = panel.getTask();
+  if (task != nullptr && panel.mode() == DatePickerMode::kInput &&
+      panel.input()->isEdited()) {
+    const Widget& keyboard = task->application().keyboard().getContents();
+    if (keyboard.isVisible() && keyboard.parent() != nullptr) {
+      XDim left;
+      YDim top;
+      panel.getAbsoluteOffset(left, top);
+      const int available = keyboard.parent()->offsetTop() - top;
+      if (available < height) {
+        return {available, kKeyboardHeader,
+                std::min(CellSize(panel), kKeyboardFooterMax),
+                kKeyboardBottomInset};
+      }
+    }
+  }
+#endif
+  const bool shrink = panel.session().shrinkToFit();
+  return {height, HeaderHeight(panel, shrink, height),
+          FooterHeight(panel, shrink, height),
+          BottomInset(panel, shrink, height)};
+}
+
 }  // namespace
 
 DatePickerHeader::DatePickerHeader(ApplicationContext& context,
@@ -309,8 +345,17 @@ DatePickerHeader::DatePickerHeader(ApplicationContext& context,
       navigation_style_(NavigationStyle::kLarge),
       abbreviated_months_(false) {}
 
+bool DatePickerHeader::compactInput() const {
+  return panel_.mode() == DatePickerMode::kInput && height() <= kKeyboardHeader;
+}
+
 Rect DatePickerHeader::controlBounds(Control control) const {
   const int cell_size = CellSize(panel_);
+  if (compactInput()) {
+    return control == Control::kToggleInput
+               ? Rect(width() - cell_size, 0, width() - 1, height() - 1)
+               : Rect(0, 0, -1, -1);
+  }
   const YDim navigation_height =
       panel_.isDocked()
           ? height()
@@ -409,8 +454,10 @@ void DatePickerHeader::paint(PaintContext& ctx) const {
   Color bg = panel_.background();
   bool input = panel_.mode() == DatePickerMode::kInput;
   const int navigation_top = controlBounds(Control::kPrevious).yMin();
-  const int title_height =
-      navigation_top < Scaled(56) ? Scaled(16) : Scaled(24);
+  const bool compact = compactInput();
+  const int title_height = compact                       ? height()
+                           : navigation_top < Scaled(56) ? Scaled(16)
+                                                         : Scaled(24);
   if (!panel_.isDocked() && isInvalidated())
     PaintText(ctx,
               input ? session.strings().headline_input_date
@@ -418,7 +465,7 @@ void DatePickerHeader::paint(PaintContext& ctx) const {
               text_style_label_large(), colors.onSurfaceVariant, bg,
               Rect(0, 0, width() - cell_size - 1, title_height - 1),
               roo_display::kLeft | roo_display::kMiddle);
-  if (!panel_.isDocked() &&
+  if (!panel_.isDocked() && !compact &&
       (isInvalidated() || (dirty_parts_ & kDirtyHeadline) != 0)) {
     char text[64] = {};
     const CivilDay draft = panel_.visibleDraft();
@@ -435,6 +482,7 @@ void DatePickerHeader::paint(PaintContext& ctx) const {
     const Control control = static_cast<Control>(i);
     if (!isInvalidated() && (dirty_parts_ & ControlBit(control)) == 0) continue;
     Rect bounds = controlBounds(control);
+    if (bounds.empty()) continue;
     Color foreground = isFocused() && focused_control_ == control
                            ? colors.primary
                            : colors.onSurface;
@@ -530,7 +578,9 @@ void DatePickerHeader::onClicked() { panel_.activateHeader(focused_control_); }
 bool DatePickerHeader::onKeyEvent(const KeyEvent& event) {
   if (event.phase != KeyPhase::kDown && event.phase != KeyPhase::kRepeat)
     return false;
+  if (compactInput()) focused_control_ = Control::kToggleInput;
   if (event.code == KeyCode::kLeft || event.code == KeyCode::kRight) {
+    if (compactInput()) return true;
     onCancel();
     dirtyControl(focused_control_);
     const int count = controlCount();
@@ -1308,14 +1358,13 @@ Dimensions DatePickerPanel::onMeasure(WidthSpec width, HeightSpec height) {
   Dimensions desired = getSuggestedMinimumDimensions();
   int w = width.resolveSize(desired.width());
   int h = height.resolveSize(desired.height());
-  const bool shrink = session_.shrinkToFit();
-  const int header_height = HeaderHeight(*this, shrink, h);
+  const VerticalLayout layout = ResolveVerticalLayout(*this, h);
+  const int body_height = layout.height - layout.header - layout.footer;
   header_.measure(WidthSpec::Exactly(w - 2 * inset),
-                  HeightSpec::Exactly(header_height - inset / 2));
+                  HeightSpec::Exactly(layout.header - inset / 2));
   bodyHost().measure(
       WidthSpec::Exactly(w - 2 * inset),
-      HeightSpec::Exactly(h - header_height - FooterHeight(*this, shrink, h) -
-                          BottomInset(*this, shrink, h)));
+      HeightSpec::Exactly(std::max(0, body_height - layout.bottom_inset)));
   if (!isDocked()) {
     MeasureChildWithMargins(cancel_, WidthSpec::Exactly(Scaled(96)),
                             HeightSpec::Exactly(cell_size));
@@ -1323,34 +1372,32 @@ Dimensions DatePickerPanel::onMeasure(WidthSpec width, HeightSpec height) {
                             HeightSpec::Exactly(cell_size));
   }
   if (input_)
-    input_->measure(WidthSpec::Exactly(w - 2 * inset),
-                    HeightSpec::Exactly(Scaled(80)));
+    input_->measure(
+        WidthSpec::Exactly(w - 2 * inset),
+        HeightSpec::Exactly(std::clamp(body_height, 0, Scaled(80))));
   return Dimensions(w, h);
 }
 
 void DatePickerPanel::onLayout(bool, const Rect&) {
   const int inset = InsetSize(*this);
-  const bool shrink = session_.shrinkToFit();
-  const int header_height = HeaderHeight(*this, shrink, height());
-  const int footer_height = FooterHeight(*this, shrink, height());
-  const int bottom_inset = BottomInset(*this, shrink, height());
+  const VerticalLayout layout = ResolveVerticalLayout(*this, height());
+  const int footer_top = layout.height - layout.footer;
+  const int bottom = layout.height - layout.bottom_inset - 1;
   header_.layout(
-      Rect(inset, inset / 2, width() - inset - 1, header_height - 1));
-  bodyHost().layout(Rect(inset, header_height, width() - inset - 1,
-                         height() - footer_height - bottom_inset - 1));
+      Rect(inset, inset / 2, width() - inset - 1, layout.header - 1));
+  bodyHost().layout(
+      Rect(inset, layout.header, width() - inset - 1, bottom - layout.footer));
   if (!isDocked()) {
-    LayoutChildWithMargins(
-        cancel_,
-        Rect(width() - inset - Scaled(160), height() - footer_height,
-             width() - inset - Scaled(64) - 1, height() - bottom_inset - 1));
-    LayoutChildWithMargins(
-        confirm_, Rect(width() - inset - Scaled(64), height() - footer_height,
-                       width() - inset - 1, height() - bottom_inset - 1));
+    LayoutChildWithMargins(cancel_,
+                           Rect(width() - inset - Scaled(160), footer_top,
+                                width() - inset - Scaled(64) - 1, bottom));
+    LayoutChildWithMargins(confirm_,
+                           Rect(width() - inset - Scaled(64), footer_top,
+                                width() - inset - 1, bottom));
   }
   if (input_)
-    input_->layout(Rect(inset, header_height, width() - inset - 1,
-                        std::min<int>(height() - footer_height - 1,
-                                      header_height + Scaled(80) - 1)));
+    input_->layout(Rect(inset, layout.header, width() - inset - 1,
+                        std::min(footer_top, layout.header + Scaled(80)) - 1));
   if (focus_pending_) {
     focus_pending_ = false;
     preferredFocusChild()->requestFocus();

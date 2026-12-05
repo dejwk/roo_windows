@@ -327,6 +327,7 @@ void TransientSurfaceHost::attachHostedSurface(
   window_.host_layer_.attachSurface(owner, root, scrim, root_bounds_in_window);
   owner.focus_.enterScope(scope, root, owner.panel_);
   window_.host_layer_.enableInput();
+  window_.updateKeyboardStacking();
 }
 
 bool TransientSurfaceHost::isActive() const {
@@ -382,6 +383,7 @@ void TransientSurfaceHost::disableHostedInput(
   const TransientPresentationSlot& slot = window_.transient_presentation_slot_;
   if (slot.active_ == &registration && slot.active_host_ == this) {
     window_.host_layer_.disableInput();
+    window_.updateKeyboardStacking();
   }
 }
 

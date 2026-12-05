@@ -94,6 +94,9 @@ class DatePickerHeader final : public Widget {
  private:
   enum class NavigationStyle : uint8_t { kLarge, kMedium, kSmall };
 
+  /// Shows the input title and mode toggle in a single row above the keyboard.
+  bool compactInput() const;
+
   /// Returns the number of controls exposed by the current presentation.
   int controlCount() const;
 

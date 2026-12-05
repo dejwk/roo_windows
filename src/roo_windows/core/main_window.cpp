@@ -2,6 +2,8 @@
 
 #include <Arduino.h>
 
+#include <algorithm>
+
 #include "roo_display.h"
 #include "roo_display/color/color.h"
 #include "roo_display/filter/clip_exclude_rects.h"
@@ -40,6 +42,37 @@ MainWindow::MainWindow(Application& app, const roo_display::Box& bounds)
       transient_presentation_slot_(*this) {
   parent_bounds_ = Rect(bounds);
   invalidateDescending();
+}
+
+void MainWindow::updateKeyboardStacking() {
+#if ROO_WINDOWS_ENABLE_SOFTWARE_KEYBOARD
+  const Widget* target = app_.activeTextEditorWidget();
+  const Task* task = target == nullptr ? nullptr : target->getTask();
+  const bool above_host =
+      task != nullptr && transient_surface_host_.isActive() &&
+      transient_surface_host_.allowsSemanticTextInput(task->textFieldEditor());
+  if (keyboard_above_host_ == above_host) return;
+  keyboard_above_host_ = above_host;
+
+  const Widget& keyboard = app_.keyboard().getContents();
+  if (keyboard.isVisible() && keyboard.parent() != nullptr) {
+    invalidateDescending(keyboard.parent()->maxParentBounds());
+  }
+#endif
+}
+
+int MainWindow::orderedPopupIndex(int index) const {
+#if ROO_WINDOWS_ENABLE_SOFTWARE_KEYBOARD
+  if (!keyboard_above_host_) return index;
+  const Widget& keyboard = app_.keyboard().getContents();
+  const auto popup =
+      std::find(popups_.begin(), popups_.end(), keyboard.parent());
+  if (popup == popups_.end()) return index;
+  const int keyboard_index = popup - popups_.begin();
+  if (index == static_cast<int>(popups_.size())) return keyboard_index;
+  if (index >= keyboard_index) return index + 1;
+#endif
+  return index;
 }
 
 bool MainWindow::fillTouchTargetPath(XDim x, YDim y,

@@ -1130,6 +1130,127 @@ TEST_F(DatePickerRender, DockedCalendarRepaintsOnce) {
   EXPECT_EQ(dirty, raster_);
 }
 
+#if ROO_WINDOWS_ENABLE_SOFTWARE_KEYBOARD
+// Verifies the compact modal's input and actions remain usable while real
+// touches open the keyboard and replace a digit in the middle of the date.
+TEST_F(DatePickerPortrait, NumericInputOpensKeyboardAndEditsMiddleDigit) {
+  picker_.setDensity(Density::kMinus5);
+  open();
+  expectSingleWrites();
+  const Rect toggle = header().controlBounds(HeaderControl::kToggleInput);
+  const int toggle_x = toggle.xMin() + toggle.width() / 2;
+  const int toggle_y = toggle.yMin() + toggle.height() / 2;
+  touchWidget(header(), true, toggle_x, toggle_y);
+  touchWidget(header(), false, toggle_x, toggle_y);
+  frameAfter(0);
+  ASSERT_EQ(internal::DatePickerMode::kInput, panel().mode());
+
+  TextField& input = *panel().input();
+  const TextStyle& style = text_style_body_large();
+  const int digit_end =
+      Scaled(16) + style.font()
+                       .getHorizontalStringMetrics("02/14", style.fontOptions())
+                       .advance();
+  touchWidget(input, true, digit_end, input.height() / 2);
+  touchWidget(input, false, digit_end, input.height() / 2);
+  frameAfter(0);
+  expectSingleWrites();
+  Widget& keyboard = app_.keyboard().getContents();
+  ASSERT_TRUE(keyboard.isVisible());
+  ASSERT_TRUE(input.isEdited());
+  ASSERT_EQ(5, owner_.textFieldEditor().cursor_position());
+
+  XDim left;
+  YDim keyboard_top;
+  keyboard.getAbsoluteOffset(left, keyboard_top);
+  YDim input_top;
+  input.getAbsoluteOffset(left, input_top);
+  EXPECT_LE(input_top + input.height(), keyboard_top);
+  Widget& confirm = *static_cast<Widget&>(panel()).focusChildAt(3);
+  YDim action_top;
+  confirm.getAbsoluteOffset(left, action_top);
+  EXPECT_LE(action_top + confirm.height(), keyboard_top);
+  const Color keyboard_background =
+      app_.context().keyboardColorTheme().background;
+  const roo_display::Argb4444 mode;
+  EXPECT_EQ(mode.toArgbColor(mode.fromArgbColor(keyboard_background)),
+            localPixel(keyboard, 0, 0));
+
+  app_.keyboard().setPage(1);
+  frameAfter(0);
+  touchWidget(input, true, digit_end, input.height() / 2);
+  touchWidget(input, false, digit_end, input.height() / 2);
+  const int delete_x = keyboard.width() * 15 / 16;
+  const int delete_y = keyboard.height() * 5 / 8;
+  touchWidget(keyboard, true, delete_x, delete_y);
+  touchWidget(keyboard, false, delete_x, delete_y);
+  frameAfter(0);
+  expectSingleWrites();
+  EXPECT_EQ("02/1/2024", input.text());
+  const int one_x = keyboard.width() / 20;
+  const int one_y = keyboard.height() / 5;
+  touchWidget(keyboard, true, one_x, one_y);
+  touchWidget(keyboard, false, one_x, one_y);
+  frameAfter(0);
+  expectSingleWrites();
+  EXPECT_EQ("02/11/2024", input.text());
+  EXPECT_EQ(CivilDay::FromYmd(2024, 2, 11), panel().session().draft);
+
+  const std::vector<roo::byte> incremental = raster_;
+  app_.root().invalidateDescending();
+  frameAfter(0);
+  expectSingleWrites();
+  EXPECT_EQ(incremental, raster_);
+
+  touchWidget(confirm, true, confirm.width() / 2, confirm.height() / 2);
+  touchWidget(confirm, false, confirm.width() / 2, confirm.height() / 2);
+  frameAfter(400);
+  expectSingleWrites();
+  EXPECT_FALSE(picker_.isOpen());
+  EXPECT_FALSE(keyboard.isVisible());
+  EXPECT_EQ(CivilDay::FromYmd(2024, 2, 11), picker_.value());
+}
+
+// Verifies the keyboard's Done key restores the whole picker backdrop while
+// keeping the numeric picker open, including the area behind the old keyboard.
+TEST_F(DatePickerPortrait, KeyboardDoneRestoresNumericPicker) {
+  const CivilDay date = CivilDay::FromYmd(2026, 10, 2);
+  picker_.setDensity(Density::kMinus5);
+  picker_.setEntryMode(DatePickerEntryMode::kInput);
+  picker_.setValue(date);
+  open();
+  expectSingleWrites();
+  const std::vector<roo::byte> initial = raster_;
+
+  TextField& input = *panel().input();
+  touchWidget(input, true, input.width() / 4, input.height() / 2);
+  touchWidget(input, false, input.width() / 4, input.height() / 2);
+  frameAfter(0);
+  expectSingleWrites();
+  Widget& keyboard = app_.keyboard().getContents();
+  ASSERT_TRUE(keyboard.isVisible());
+  ASSERT_TRUE(input.isEdited());
+
+  const int done_x = keyboard.width() * 15 / 16;
+  const int done_y = keyboard.height() * 7 / 8;
+  touchWidget(keyboard, true, done_x, done_y);
+  touchWidget(keyboard, false, done_x, done_y);
+  frameAfter(0);
+  expectSingleWrites();
+  ASSERT_TRUE(picker_.isOpen());
+  EXPECT_FALSE(keyboard.isVisible());
+  EXPECT_FALSE(input.isEdited());
+  EXPECT_EQ(date, panel().session().draft);
+  EXPECT_EQ(initial, raster_);
+
+  const std::vector<roo::byte> incremental = raster_;
+  app_.root().invalidateDescending();
+  frameAfter(0);
+  expectSingleWrites();
+  EXPECT_EQ(incremental, raster_);
+}
+#endif
+
 // Verifies neutral, invalid, and explicitly invalidated numeric input settle
 // each pixel once, including restoring the neutral field after an error.
 TEST_F(DatePickerRender, EmptyInputValidationRepaintsOnce) {
