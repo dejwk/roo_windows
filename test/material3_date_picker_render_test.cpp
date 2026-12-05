@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <memory>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -11,6 +12,7 @@
 #include "roo_windows/core/panel.h"
 #include "roo_windows/core/task.h"
 #include "roo_windows/material3/date_picker/date_picker_internal.h"
+#include "roo_windows/material3/date_picker/docked_date_picker_field.h"
 
 namespace roo_windows::material3 {
 namespace {
@@ -98,6 +100,12 @@ class WriteCountingDevice final
   int y_ = 0;
   int left_ = 0;
   int right_ = 0;
+};
+
+class TestPanel : public Panel {
+ public:
+  using Panel::add;
+  using Panel::Panel;
 };
 
 template <int Width, int Height>
@@ -220,7 +228,7 @@ class DatePickerRenderSized : public testing::Test {
   Theme theme_;
   Environment environment_;
   Application app_;
-  Panel content_;
+  TestPanel content_;
   Task& owner_;
   ModalDatePicker picker_;
 };
@@ -370,6 +378,35 @@ TEST_F(DatePickerRender, DisabledDatesDoNotAcquireFeedback) {
     EXPECT_FALSE(body().isPressed());
     EXPECT_EQ(0, device_.writesAt(200, 200));
   }
+}
+
+// Verifies the anchored calendar settles each pixel once on initial, dirty,
+// and invalidated paints, including rounded edges above the opaque form.
+TEST_F(DatePickerRender, DockedCalendarRepaintsOnce) {
+  auto source = std::make_unique<DockedDatePickerField>(app_.context(), "Date");
+  DockedDatePickerField& field = *source;
+  field.setDate(CivilDay::FromYmd(2024, 2, 14));
+  content_.add(WidgetRef(std::move(source)), Rect(16, 16, 383, 71));
+  app_.refresh();
+  device_.reset();
+  ASSERT_EQ(PresentationStartResult::kStarted, field.openPicker());
+  app_.refresh();
+  ASSERT_TRUE(panel().isDocked());
+  expectSingleWrites();
+  const std::vector<roo::byte> initial = raster_;
+
+  device_.reset();
+  ASSERT_TRUE(body().onKeyEvent({KeyPhase::kDown, KeyCode::kRight, 0, 0}));
+  app_.refresh();
+  expectSingleWrites();
+  EXPECT_NE(initial, raster_);
+
+  const std::vector<roo::byte> dirty = raster_;
+  device_.reset();
+  panel().invalidateInterior();
+  app_.refresh();
+  expectSingleWrites();
+  EXPECT_EQ(dirty, raster_);
 }
 
 // Verifies neutral, invalid, and explicitly invalidated numeric input settle

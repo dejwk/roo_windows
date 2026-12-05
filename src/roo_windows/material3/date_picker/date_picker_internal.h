@@ -78,6 +78,9 @@ class DatePickerHeader final : public Widget {
   Rect getDirectPaintExclusionBounds() const override { return Rect(); }
 
  private:
+  /// Returns the number of controls exposed by the current presentation.
+  int controlCount() const;
+
   /// Returns the control under a header-local point, or -1 outside controls.
   int controlAt(XDim x, YDim y) const;
 
@@ -104,10 +107,8 @@ class DatePickerBody final : public SurfaceWidget {
   /// Enables the core-owned click controller for the active control.
   bool isClickable() const override { return true; }
 
-  /// Applies selection immediately while the shared visual feedback finishes.
-  ClickActivationPolicy getClickActivationPolicy() const override {
-    return ClickActivationPolicy::kImmediateContinueAnimation;
-  }
+  /// Defers docked day acceptance until click settlement can detach the panel.
+  ClickActivationPolicy getClickActivationPolicy() const override;
 
   /// Limits shared press and click repainting to the active control.
   Rect getClickFeedbackBounds() const override;
@@ -255,7 +256,7 @@ class DatePickerPanel final : public Material3Container {
   /// Returns the draft shown in the headline and eligible for confirmation.
   roo_time::CivilDay visibleDraft() const;
 
-  /// Updates only an enabled draft date.
+  /// Updates an enabled draft date and accepts it in an anchored calendar.
   void selectDate(roo_time::CivilDay day);
 
   /// Displays another month without changing the draft.
@@ -266,6 +267,12 @@ class DatePickerPanel final : public Material3Container {
 
   /// Refreshes headline, confirmation state and body cursor.
   void updateSelection();
+
+  /// Displays the calendar without the modal heading, toggle or actions.
+  void setDocked(bool docked);
+
+  /// Reports whether this panel is an anchored calendar.
+  bool isDocked() const { return docked_; }
 
   /// Removes outer corner rounding for compact window-filling presentation.
   void setFullScreen(bool value) { full_screen_ = value; }
@@ -334,6 +341,7 @@ class DatePickerPanel final : public Material3Container {
   DatePickerMode mode_ = DatePickerMode::kDays;
   int16_t first_year_ = 1;
   bool full_screen_ : 1;
+  bool docked_ : 1;
   bool syncing_input_ : 1;
   bool input_valid_ : 1;
   bool reveal_pending_ : 1;

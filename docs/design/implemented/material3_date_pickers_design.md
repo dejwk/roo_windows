@@ -107,22 +107,17 @@ content. Owner navigation ends the session through the shared host contract.
 
 ## Docked field and focus
 
-A docked field opens on activation or fresh focus. Focus-triggered admission
-is scheduled after focus dispatch unwinds: the focus manager must not be
-reentered from `onFocusChanged()`. Pending admission is canceled on blur or
-destruction. A failed admission releases temporary state.
-
-The open calendar owns an exclusive focus scope. The source field stops
-editing and cannot resume editing while that scope is active. Focus restoration
-after dismissal does not reopen the calendar. This deliberately replaces the
-proposal's simultaneous source-field and calendar editing; that behavior is
-future work.
+The trailing calendar icon and Alt+Down open the picker. Tab focuses the field,
+and activating the text area starts editing. Applications can also call
+`openPicker()` directly. The calendar owns focus while open and restores the
+prior focus on dismissal.
 
 A valid unconfirmed typed date seeds the calendar draft without committing it.
-Cancellation preserves the field's pre-open text and committed date. OK
-updates both, then calls `onAccepted()`. When the calendar is closed, explicit
-text editing and edit confirmation use the same codec and bounds. Invalid
-text stays visible with an error.
+Choosing a day in the anchored calendar commits and closes it. The promoted
+modal uses OK to confirm the draft. Both update the date and field text before
+calling `onAccepted()`. Outside tap and Back dismiss without changing the
+pre-open text or committed date. Direct field editing uses the same codec and
+bounds. Invalid text remains visible with an error.
 
 The field observes presentation changes while open, dismissing when detached
 or hidden. The anchor is captured at admission. Live movement/repositioning
@@ -136,11 +131,13 @@ its focus scope. There are no extra popup tasks, no second active-presentation
 authority, and no nested menus. Month and year selection replace the panel
 body inside the existing surface.
 
-At 100% scale the regular panel is 368 by 528 dp, with 16 dp outer clearance.
-Modal presentation centers it with a scrim. Docked presentation uses the menu
-placement resolver's below-start placement, with flipping/clamping and a
-transparent barrier. If the regular panel plus clearance does not fit, both
-variants promote to the full window with a scrim and square corners.
+At default density and 100% scale, the modal panel is 368 by 528 dp and the
+anchored calendar is 368 by 408 dp. Both use 16 dp outer clearance. The modal
+centers on a scrim. The anchored calendar uses below-start placement with
+flipping and clamping and a transparent barrier. Its single navigation row
+opens the day, month, and year grids. The source field carries the date value.
+When space is insufficient or the anchored placement would cover the source,
+the picker uses the full window with modal controls, a scrim, and square corners.
 At default density, viewports smaller than 240 by 240 dp reject admission.
 The live `Theme::material3Theme().density` reduces nominal cells from 48 dp to
 28 dp in 4 dp steps, together with panel padding and chrome. At `kMinus5`,
@@ -202,7 +199,7 @@ Clipping skips non-visible body cells. Calendar selection and keyboard cursor
 changes compare against the previous paint snapshot and repaint only changed
 cells. Header updates track changed controls and the draft headline. Coalesced edits do not retain intermediate
 selections. External invalidation, including framework focus-surface changes,
-continues to repaint the exposed region. Four active-only flags share one byte.
+continues to repaint the exposed region. Panel flags share one byte.
 
 Day and header presses use the core-owned shared `ClickAnimation`. A bounded
 ripple is composed inside the active marker; day selection colors interpolate
@@ -216,9 +213,9 @@ including fitting, density, and locale hooks, adds zero object bytes on ESP32-C3
 
 Idle presenters retain only configuration and a session pointer. Numeric
 input is allocated lazily when that mode is first requested, then retained
-until the session ends. The docked wrapper's deferred-open executable is also
-active-only. There are no persistent calendar strings, timers, or shared-host
-fields added to existing widgets.
+until the session ends. The docked wrapper allocates its presenter when the
+calendar is requested. Existing widgets retain no picker strings, timers, or
+host fields.
 
 Measured with the installed ESP32-C3 RISC-V compiler, `-fno-exceptions` and
 `-fno-rtti` (object sizes, excluding allocator metadata and external host/editor
@@ -254,7 +251,7 @@ claim allocation-free paint.
 Focused tests cover civil bounds/locale helpers, drafts and terminal hooks,
 input validation, month/year transitions, civil endpoints, shared-host rejection,
 owner navigation, outside dismissal, callback reopening/destruction, field
-focus restoration/destruction, and editor isolation. Golden tests cover modal
+explicit opening, direct editing, focus restoration, and editor isolation. Golden tests cover modal
 calendar/input/error/month/year bodies, fitted and scrolling compact layouts,
 and closed/anchored/
 promoted docked fields. A separate target verifies Polish defaults.

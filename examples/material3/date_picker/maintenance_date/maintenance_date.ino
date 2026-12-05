@@ -131,7 +131,7 @@ void setup() {
   date_field.setDate(CivilDay::FromYmd(2026, 10, 1));
   date_field.setToday(today);
   date_field.setBounds(bounds);
-  date_field.setSupportingText("Tap to choose a maintenance date");
+  date_field.setSupportingText("Enter a date or tap the calendar icon");
   picker.setToday(today);
   picker.setBounds(bounds);
   calendar.setOnInteractiveChange(

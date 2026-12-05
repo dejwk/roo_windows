@@ -206,20 +206,23 @@ void PaintHeaderControl(PaintContext& ctx, const Widget& widget,
 
 /// Makes room for seven compact calendar rows on short displays.
 int HeaderHeight(const DatePickerPanel& panel, bool shrink, int height) {
+  if (panel.isDocked()) return CellSize(panel) + InsetSize(panel) / 2;
   const int level = ResolveDensityLevel(panel.session().density());
   return shrink && height < Scaled(320) ? Scaled(80 + 2 * level)
                                         : kHeader + Scaled(4 * level);
 }
 
 int FooterHeight(const DatePickerPanel& panel, bool shrink, int height) {
+  if (panel.isDocked()) return 0;
   const int level = ResolveDensityLevel(panel.session().density());
   return (shrink && height < Scaled(320) ? Scaled(48) : kFooter) +
          Scaled(4 * level);
 }
 
 int BottomInset(const DatePickerPanel& panel, bool shrink, int height) {
-  return shrink && height < Scaled(320) ? InsetSize(panel) / 2
-                                        : InsetSize(panel);
+  return !panel.isDocked() && shrink && height < Scaled(320)
+             ? InsetSize(panel) / 2
+             : InsetSize(panel);
 }
 
 }  // namespace
@@ -234,8 +237,11 @@ DatePickerHeader::DatePickerHeader(ApplicationContext& context,
 
 Rect DatePickerHeader::controlBounds(int control) const {
   const int cell_size = CellSize(panel_);
-  const YDim navigation_height = std::min<YDim>(
-      cell_size, std::max<YDim>(Scaled(24), height() - Scaled(40)));
+  const YDim navigation_height =
+      panel_.isDocked()
+          ? height()
+          : std::min<YDim>(cell_size,
+                           std::max<YDim>(Scaled(24), height() - Scaled(40)));
   if (control == 4)
     return Rect(width() - cell_size, 0, width() - 1,
                 std::min<YDim>(cell_size, height() - navigation_height) - 1);
@@ -316,14 +322,14 @@ void DatePickerHeader::paint(PaintContext& ctx) const {
   const int navigation_top = controlBounds(0).yMin();
   const int title_height =
       navigation_top < Scaled(56) ? Scaled(16) : Scaled(24);
-  if (isInvalidated())
+  if (!panel_.isDocked() && isInvalidated())
     PaintText(ctx,
               input ? session.strings().headline_input_date
                     : session.strings().headline_select_date,
               text_style_label_large(), colors.onSurfaceVariant, bg,
               Rect(0, 0, width() - cell_size - 1, title_height - 1),
               roo_display::kLeft | roo_display::kMiddle);
-  if (isInvalidated() || (dirty_parts_ & (1 << 5))) {
+  if (!panel_.isDocked() && (isInvalidated() || (dirty_parts_ & (1 << 5)))) {
     char text[64] = {};
     const CivilDay draft = panel_.visibleDraft();
     if (draft.isValid()) session.codec().format(draft, text, sizeof(text));
@@ -335,7 +341,7 @@ void DatePickerHeader::paint(PaintContext& ctx) const {
         Rect(0, title_height, width() - cell_size - 1, navigation_top - 1),
         roo_display::kLeft | roo_display::kMiddle);
   }
-  for (int control = 0; control < 5; ++control) {
+  for (int control = 0; control < controlCount(); ++control) {
     if (!isInvalidated() && !(dirty_parts_ & (1 << control))) continue;
     Rect bounds = controlBounds(control);
     Color foreground = isFocused() && focused_control_ == control
@@ -381,8 +387,10 @@ void DatePickerHeader::paint(PaintContext& ctx) const {
   dirty_parts_ = 0;
 }
 
+int DatePickerHeader::controlCount() const { return panel_.isDocked() ? 4 : 5; }
+
 int DatePickerHeader::controlAt(XDim x, YDim y) const {
-  for (int control = 0; control < 5; ++control) {
+  for (int control = 0; control < controlCount(); ++control) {
     if (controlBounds(control).contains(x, y)) return control;
   }
   return -1;
@@ -427,8 +435,9 @@ bool DatePickerHeader::onKeyEvent(const KeyEvent& event) {
   if (event.code == KeyCode::kLeft || event.code == KeyCode::kRight) {
     onCancel();
     dirtyPart(focused_control_);
-    focused_control_ =
-        (focused_control_ + (event.code == KeyCode::kLeft ? 4 : 1)) % 5;
+    const int count = controlCount();
+    const int step = event.code == KeyCode::kLeft ? count - 1 : 1;
+    focused_control_ = (focused_control_ + step) % count;
     dirtyPart(focused_control_);
     return true;
   }
@@ -449,6 +458,12 @@ DatePickerBody::DatePickerBody(ApplicationContext& context,
       abbreviated_months_(false) {}
 
 Color DatePickerBody::background() const { return panel_.background(); }
+
+ClickActivationPolicy DatePickerBody::getClickActivationPolicy() const {
+  return panel_.isDocked() && panel_.mode() == DatePickerMode::kDays
+             ? ClickActivationPolicy::kAfterRefreshNoAnimation
+             : ClickActivationPolicy::kImmediateContinueAnimation;
+}
 
 int DatePickerBody::cellCount() const {
   return panel_.mode() == DatePickerMode::kDays ? 42
@@ -811,6 +826,7 @@ DatePickerPanel::DatePickerPanel(ApplicationContext& context,
       cancel_(context, *this, false),
       confirm_(context, *this, true),
       full_screen_(false),
+      docked_(false),
       syncing_input_(false),
       input_valid_(false),
       reveal_pending_(true),
@@ -837,6 +853,13 @@ Widget* DatePickerPanel::preferredFocusChild() {
 
 ColorToken DatePickerPanel::containerRole() const {
   return theme().material3Theme().components.datePicker.container;
+}
+
+void DatePickerPanel::setDocked(bool docked) {
+  docked_ = docked;
+  const Visibility actions = docked ? Visibility::kGone : Visibility::kVisible;
+  cancel_.setVisibility(actions);
+  confirm_.setVisibility(actions);
 }
 
 BorderStyle DatePickerPanel::getBorderStyle() const {
@@ -900,10 +923,12 @@ Dimensions DatePickerPanel::onMeasure(WidthSpec width, HeightSpec height) {
       WidthSpec::Exactly(w - 2 * inset),
       HeightSpec::Exactly(h - header_height - FooterHeight(*this, shrink, h) -
                           BottomInset(*this, shrink, h)));
-  MeasureChildWithMargins(cancel_, WidthSpec::Exactly(Scaled(96)),
-                          HeightSpec::Exactly(cell_size));
-  MeasureChildWithMargins(confirm_, WidthSpec::Exactly(Scaled(64)),
-                          HeightSpec::Exactly(cell_size));
+  if (!isDocked()) {
+    MeasureChildWithMargins(cancel_, WidthSpec::Exactly(Scaled(96)),
+                            HeightSpec::Exactly(cell_size));
+    MeasureChildWithMargins(confirm_, WidthSpec::Exactly(Scaled(64)),
+                            HeightSpec::Exactly(cell_size));
+  }
   if (input_)
     input_->measure(WidthSpec::Exactly(w - 2 * inset),
                     HeightSpec::Exactly(Scaled(80)));
@@ -920,13 +945,15 @@ void DatePickerPanel::onLayout(bool, const Rect&) {
       Rect(inset, inset / 2, width() - inset - 1, header_height - 1));
   viewport_.layout(Rect(inset, header_height, width() - inset - 1,
                         height() - footer_height - bottom_inset - 1));
-  LayoutChildWithMargins(
-      cancel_,
-      Rect(width() - inset - Scaled(160), height() - footer_height,
-           width() - inset - Scaled(64) - 1, height() - bottom_inset - 1));
-  LayoutChildWithMargins(
-      confirm_, Rect(width() - inset - Scaled(64), height() - footer_height,
-                     width() - inset - 1, height() - bottom_inset - 1));
+  if (!isDocked()) {
+    LayoutChildWithMargins(
+        cancel_,
+        Rect(width() - inset - Scaled(160), height() - footer_height,
+             width() - inset - Scaled(64) - 1, height() - bottom_inset - 1));
+    LayoutChildWithMargins(
+        confirm_, Rect(width() - inset - Scaled(64), height() - footer_height,
+                       width() - inset - 1, height() - bottom_inset - 1));
+  }
   if (input_)
     input_->layout(Rect(inset, header_height, width() - inset - 1,
                         std::min<int>(height() - footer_height - 1,
@@ -962,7 +989,13 @@ void DatePickerPanel::updateSelection() {
 }
 
 void DatePickerPanel::selectDate(CivilDay day) {
-  if (!session_.enabled(day) || session_.draft == day) return;
+  if (!session_.enabled(day)) return;
+  if (isDocked()) {
+    session_.draft = day;
+    session_.accept();
+    return;
+  }
+  if (session_.draft == day) return;
   session_.draft = day;
   header_.dirtyPart(5);
   updateSelection();
@@ -1010,6 +1043,7 @@ void DatePickerPanel::activateHeader(int control) {
 }
 
 void DatePickerPanel::setMode(DatePickerMode mode) {
+  if (isDocked() && mode == DatePickerMode::kInput) return;
   body_.onCancel();
   if (mode_ == DatePickerMode::kInput && mode != DatePickerMode::kInput &&
       session_.draft.isValid()) {

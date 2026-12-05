@@ -175,6 +175,8 @@ PresentationStartResult DatePickerSession::show(Task& task,
     return PresentationStartResult::kSurfaceUnavailable;
   }
   const Rect window = task.window().root().bounds();
+  bool docked = anchor != nullptr;
+  panel.setDocked(docked);
   const Dimensions desired = panel.getSuggestedMinimumDimensions();
   const int margin = Scaled(16);
   // Below this size even pinned actions and one full calendar target cannot
@@ -185,22 +187,23 @@ PresentationStartResult DatePickerSession::show(Task& task,
   }
   bool fits = window.width() >= desired.width() + 2 * margin &&
               window.height() >= desired.height() + 2 * margin;
-  bool docked = anchor != nullptr && fits;
   Rect bounds;
-  if (fits) {
-    if (docked) {
-      Rect viewport(margin, margin, window.width() - margin - 1,
-                    window.height() - margin - 1);
-      bounds = ResolveRootMenuPlacement(viewport, *anchor, desired,
-                                        MenuPlacement::kBelowStart,
-                                        LayoutDirection::kLeftToRight)
-                   .bounds;
-    } else {
-      int x = (window.width() - desired.width()) / 2;
-      int y = (window.height() - desired.height()) / 2;
-      bounds = Rect(x, y, x + desired.width() - 1, y + desired.height() - 1);
-    }
-  } else {
+  if (fits && docked) {
+    Rect viewport(margin, margin, window.width() - margin - 1,
+                  window.height() - margin - 1);
+    bounds = ResolveRootMenuPlacement(viewport, *anchor, desired,
+                                      MenuPlacement::kBelowStart,
+                                      LayoutDirection::kLeftToRight)
+                 .bounds;
+    fits = !bounds.intersects(*anchor);
+  } else if (fits) {
+    const int x = (window.width() - desired.width()) / 2;
+    const int y = (window.height() - desired.height()) / 2;
+    bounds = Rect(x, y, x + desired.width() - 1, y + desired.height() - 1);
+  }
+  if (!fits) {
+    docked = false;
+    panel.setDocked(false);
     panel.setFullScreen(true);
     bounds = window;
   }

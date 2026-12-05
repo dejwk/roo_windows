@@ -49,6 +49,7 @@ void CheckField(const char* name, int width, int height, bool open) {
     if (height > 600) {
       EXPECT_GT(panel->offsetTop(), 71);
       EXPECT_EQ(Scaled(368), panel->width());
+      EXPECT_EQ(Scaled(408), panel->height());
     } else {
       EXPECT_EQ(width, panel->width());
       EXPECT_EQ(height, panel->height());

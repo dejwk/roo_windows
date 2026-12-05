@@ -7,10 +7,12 @@
 
 namespace roo_windows::material3 {
 
-/// Editable date field whose open calendar exclusively owns focus and input.
-/// Calendar state is allocated only while open. Setters require a closed
-/// calendar. Typed dates commit on edit confirmation; invalid text is retained
-/// with an error. Calendar cancellation preserves the pre-open text and date.
+/// Editable date field with a calendar affordance and Alt+Down shortcut.
+/// Calendar state exists only while open, and the calendar owns focus until
+/// dismissal. Choosing a day in the anchored calendar commits it. The compact
+/// modal calendar requires confirmation. Typed dates commit on edit
+/// confirmation; invalid text is retained with an error. Calendar cancellation
+/// preserves the pre-open text and date. Setters require a closed calendar.
 class DockedDatePickerField : public TextField {
  public:
   /// Creates an empty outlined field with a trailing calendar affordance.
@@ -72,11 +74,8 @@ class DockedDatePickerField : public TextField {
   /// Returns whether a calendar session or its admission is active.
   bool isPickerOpen() const { return picker_ != nullptr; }
 
-  /// Opens the calendar on field activation.
-  void onClicked() override;
-
-  /// Opens on fresh focus; restoration from the calendar never reopens it.
-  void onFocusChanged(bool focused) override;
+  /// Opens the calendar on Alt+Down. Other keys use normal text editing.
+  bool onKeyEvent(const KeyEvent& event) override;
 
   /// Ends a presentation whose field is detached or hidden.
   void onPresentationChanged(const PresentationChange& change) override;
@@ -100,6 +99,9 @@ class DockedDatePickerField : public TextField {
 
   /// Receives calendar cancellation after detachment. May destroy this field.
   virtual void onDismissed(DatePickerDismissReason reason) {}
+
+  /// Opens the calendar and keeps the text area available for ordinary edits.
+  bool onTrailingAffordanceClicked() override;
 
   /// Validates uncommitted text with the shared date policy.
   void onTextChanged() override;

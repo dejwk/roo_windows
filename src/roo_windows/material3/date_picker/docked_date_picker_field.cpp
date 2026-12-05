@@ -17,31 +17,12 @@ const MonoIcon& CalendarIcon() {
 }
 }  // namespace
 
-/// Active-only presenter and deferred admission work borrowed by one field.
-class DockedDatePickerField::Picker final : public ModalDatePicker,
-                                            private roo_scheduler::Executable {
+/// Active-only presenter borrowing its source field.
+class DockedDatePickerField::Picker final : public ModalDatePicker {
  public:
   /// Borrows the source field for configuration and terminal delivery.
   explicit Picker(DockedDatePickerField& field)
       : ModalDatePicker(field.context()), field_(field) {}
-
-  /// Cancels pending scheduler work before destroying the presenter.
-  ~Picker() override { cancelPending(); }
-
-  /// Defers focus-triggered admission until focus dispatch unwinds.
-  void schedule() {
-    pending_ = field_.context().scheduler().scheduleOn(
-        roo_time::Uptime::Now(), *this, roo_scheduler::PRIORITY_NORMAL);
-  }
-
-  /// Cancels an outstanding admission without invoking field callbacks.
-  void cancelPending() {
-    if (pending_ >= 0) field_.context().scheduler().cancel(pending_);
-    pending_ = -1;
-  }
-
-  /// Reports whether the source has an unexecuted admission request.
-  bool pending() const { return pending_ >= 0; }
 
  protected:
   bool isDateEnabled(CivilDay day) const override {
@@ -64,14 +45,7 @@ class DockedDatePickerField::Picker final : public ModalDatePicker,
   }
 
  private:
-  void execute(roo_scheduler::ExecutionID id) override {
-    if (id != pending_) return;
-    pending_ = -1;
-    field_.openPicker();
-  }
-
   DockedDatePickerField& field_;
-  roo_scheduler::ExecutionID pending_ = -1;
 };
 
 DockedDatePickerField::DockedDatePickerField(ApplicationContext& context,
@@ -131,7 +105,7 @@ void DockedDatePickerField::clearCalendarDensityOverride() {
 }
 
 CivilDay DockedDatePickerField::displayedMonth() const {
-  return picker_ ? picker_->displayedMonth() : month_;
+  return picker_ != nullptr ? picker_->displayedMonth() : month_;
 }
 
 const DatePickerStrings& DockedDatePickerField::datePickerStrings() const {
@@ -154,18 +128,16 @@ bool DockedDatePickerField::parseText(CivilDay& day) const {
 }
 
 PresentationStartResult DockedDatePickerField::openPicker() {
-  if (picker_ && picker_->isOpen()) return PresentationStartResult::kHostBusy;
-  if (picker_) picker_->cancelPending();
+  if (isPickerOpen()) return PresentationStartResult::kHostBusy;
   Task* owner = getTask();
   ::roo_windows::internal::TransientSourceGeometry geometry;
   if (!isEnabled() || owner == nullptr ||
       !::roo_windows::internal::CaptureTransientSourceGeometry(*owner, *this,
                                                                geometry)) {
-    picker_.reset();
     return PresentationStartResult::kInteractionOwnerUnavailable;
   }
-  if (!picker_) picker_.reset(new (std::nothrow) Picker(*this));
-  if (!picker_) return PresentationStartResult::kSurfaceUnavailable;
+  picker_.reset(new (std::nothrow) Picker(*this));
+  if (picker_ == nullptr) return PresentationStartResult::kSurfaceUnavailable;
   CivilDay seed;
   // An unconfirmed but valid typed date seeds the draft without committing it.
   picker_->setValue(parseText(seed) ? seed : date_);
@@ -189,34 +161,27 @@ PresentationStartResult DockedDatePickerField::openPicker() {
 }
 
 void DockedDatePickerField::dismissPicker(DatePickerDismissReason reason) {
-  if (!picker_) return;
-  if (picker_->isOpen())
-    picker_->dismiss(reason);
-  else
-    picker_.reset();
+  if (picker_ != nullptr) picker_->dismiss(reason);
 }
 
-void DockedDatePickerField::onClicked() {
-  // Focus schedules admission; the explicit click completes it immediately.
-  requestFocus();
-  openPicker();
-}
-
-void DockedDatePickerField::onFocusChanged(bool focused) {
-  TextField::onFocusChanged(focused);
-  if (!focused && picker_ && picker_->pending()) picker_.reset();
-  if (focused && !picker_ && !changing_text_) {
-    // FocusManager is still updating its current target here. Admit only after
-    // that operation unwinds; opening a scope synchronously would reenter it.
-    picker_.reset(new (std::nothrow) Picker(*this));
-    if (picker_) picker_->schedule();
+bool DockedDatePickerField::onKeyEvent(const KeyEvent& event) {
+  if (isEnabled() && event.code == KeyCode::kDown &&
+      (event.modifiers & kKeyModifierAlt) != 0) {
+    if (event.phase == KeyPhase::kDown) onTrailingAffordanceClicked();
+    return true;
   }
+  return TextField::onKeyEvent(event);
+}
+
+bool DockedDatePickerField::onTrailingAffordanceClicked() {
+  if (requestFocus()) openPicker();
+  return true;
 }
 
 void DockedDatePickerField::onPresentationChanged(
     const PresentationChange& change) {
-  if (picker_ && (change.state != PresentationState::kPresented ||
-                  change.detached_since_delivery)) {
+  if (isPickerOpen() && (change.state != PresentationState::kPresented ||
+                         change.detached_since_delivery)) {
     dismissPicker(DatePickerDismissReason::kOwnerUnavailable);
   }
 }
@@ -231,7 +196,7 @@ void DockedDatePickerField::onTextChanged() {
 }
 
 void DockedDatePickerField::onEditFinished(bool confirmed) {
-  if (!confirmed || picker_) return;
+  if (!confirmed || isPickerOpen()) return;
   CivilDay parsed;
   if (!parseText(parsed)) {
     setErrorText(datePickerStrings().invalid_date);
