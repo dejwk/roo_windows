@@ -39,6 +39,8 @@ struct AnimationRegistryTestAccess {
 
 namespace roo_windows::material3 {
 namespace {
+using HeaderControl = internal::DatePickerHeader::Control;
+
 using roo_time::CivilDay;
 
 /// Supplies manually positioned touch samples through the display's input path.
@@ -430,7 +432,7 @@ TEST_F(DatePickerPortrait, HeaderLabelsFollowTheNearestMonth) {
   open();
   const CivilDay draft = panel().session().draft;
 
-  auto label_pixels = [&](int control) {
+  auto label_pixels = [&](HeaderControl control) {
     XDim left;
     YDim top;
     header().getAbsoluteOffset(left, top);
@@ -443,8 +445,8 @@ TEST_F(DatePickerPortrait, HeaderLabelsFollowTheNearestMonth) {
     }
     return pixels;
   };
-  const auto december_pixels = label_pixels(1);
-  const auto old_year_pixels = label_pixels(2);
+  const auto december_pixels = label_pixels(HeaderControl::kMonth);
+  const auto old_year_pixels = label_pixels(HeaderControl::kYear);
   const int width = bodyHost().width();
   const int y = bodyHost().height() / 2;
   const int start = width * 4 / 5;
@@ -454,14 +456,14 @@ TEST_F(DatePickerPortrait, HeaderLabelsFollowTheNearestMonth) {
   touchCalendar(true, quarter, y);
   frameAfter(0);
   expectSingleWrites();
-  EXPECT_TRUE(december_pixels == label_pixels(1));
-  EXPECT_TRUE(old_year_pixels == label_pixels(2));
+  EXPECT_TRUE(december_pixels == label_pixels(HeaderControl::kMonth));
+  EXPECT_TRUE(old_year_pixels == label_pixels(HeaderControl::kYear));
 
   touchCalendar(true, beyond_half, y);
   frameAfter(0);
   expectSingleWrites();
-  const auto january_pixels = label_pixels(1);
-  const auto new_year_pixels = label_pixels(2);
+  const auto january_pixels = label_pixels(HeaderControl::kMonth);
+  const auto new_year_pixels = label_pixels(HeaderControl::kYear);
   EXPECT_TRUE(december_pixels != january_pixels);
   EXPECT_TRUE(old_year_pixels != new_year_pixels);
   EXPECT_EQ(december, picker_.displayedMonth());
@@ -470,33 +472,33 @@ TEST_F(DatePickerPortrait, HeaderLabelsFollowTheNearestMonth) {
   touchCalendar(true, quarter, y);
   frameAfter(0);
   expectSingleWrites();
-  EXPECT_TRUE(december_pixels == label_pixels(1));
-  EXPECT_TRUE(old_year_pixels == label_pixels(2));
+  EXPECT_TRUE(december_pixels == label_pixels(HeaderControl::kMonth));
+  EXPECT_TRUE(old_year_pixels == label_pixels(HeaderControl::kYear));
   touchCalendar(false, quarter, y);
   frameAfter(0);
-  EXPECT_TRUE(december_pixels == label_pixels(1));
+  EXPECT_TRUE(december_pixels == label_pixels(HeaderControl::kMonth));
 
   frameAfter(65);
   expectSingleWrites();
-  EXPECT_TRUE(january_pixels == label_pixels(1));
-  EXPECT_TRUE(new_year_pixels == label_pixels(2));
+  EXPECT_TRUE(january_pixels == label_pixels(HeaderControl::kMonth));
+  EXPECT_TRUE(new_year_pixels == label_pixels(HeaderControl::kYear));
   EXPECT_EQ(december, picker_.displayedMonth());
   frameAfter(200);
   EXPECT_EQ(january, picker_.displayedMonth());
   EXPECT_EQ(draft, panel().session().draft);
-  EXPECT_TRUE(january_pixels == label_pixels(1));
+  EXPECT_TRUE(january_pixels == label_pixels(HeaderControl::kMonth));
 
   touchCalendar(true, width / 5, y);
   touchCalendar(true, width * 4 / 5, y);
   frameAfter(0);
-  EXPECT_TRUE(december_pixels == label_pixels(1));
+  EXPECT_TRUE(december_pixels == label_pixels(HeaderControl::kMonth));
   app_.gesture_detector().cancel();
   touchCalendar(false, width * 4 / 5, y);
   frameAfter(0);
   frameAfter(65);
   expectSingleWrites();
-  EXPECT_TRUE(january_pixels == label_pixels(1));
-  EXPECT_TRUE(new_year_pixels == label_pixels(2));
+  EXPECT_TRUE(january_pixels == label_pixels(HeaderControl::kMonth));
+  EXPECT_TRUE(new_year_pixels == label_pixels(HeaderControl::kYear));
   EXPECT_EQ(january, picker_.displayedMonth());
 }
 
@@ -665,7 +667,7 @@ TEST_F(DatePickerPortrait, HeaderSelectorsToggleBackToDayGrid) {
   Widget* calendar = &bodyHost();
   const CivilDay month = picker_.displayedMonth();
   const CivilDay draft = panel().session().draft;
-  auto tap_header = [&](int control) {
+  auto tap_header = [&](HeaderControl control) {
     const Rect bounds = header().controlBounds(control);
     const XDim x = bounds.xMin() + bounds.width() / 2;
     const YDim y = bounds.yMin() + bounds.height() / 2;
@@ -675,20 +677,20 @@ TEST_F(DatePickerPortrait, HeaderSelectorsToggleBackToDayGrid) {
     expectSingleWrites();
   };
 
-  tap_header(1);
+  tap_header(HeaderControl::kMonth);
   EXPECT_EQ(internal::DatePickerMode::kMonths, panel().mode());
-  tap_header(1);
+  tap_header(HeaderControl::kMonth);
   EXPECT_EQ(internal::DatePickerMode::kDays, panel().mode());
   EXPECT_EQ(calendar, &bodyHost());
   EXPECT_EQ(&body(), owner_.focus().focused());
 
-  tap_header(2);
+  tap_header(HeaderControl::kYear);
   EXPECT_EQ(internal::DatePickerMode::kYears, panel().mode());
-  tap_header(1);
+  tap_header(HeaderControl::kMonth);
   EXPECT_EQ(internal::DatePickerMode::kMonths, panel().mode());
-  tap_header(2);
+  tap_header(HeaderControl::kYear);
   EXPECT_EQ(internal::DatePickerMode::kYears, panel().mode());
-  tap_header(2);
+  tap_header(HeaderControl::kYear);
   EXPECT_EQ(internal::DatePickerMode::kDays, panel().mode());
   EXPECT_EQ(calendar, &bodyHost());
   EXPECT_EQ(&body(), owner_.focus().focused());
@@ -860,8 +862,8 @@ TEST_F(DatePickerVerticalOverflow, VerticalDragsStillScroll) {
 // and keeps the input toggle above the month navigation row.
 TEST_F(DatePickerLandscape, FittedCalendar) {
   expectFittedCalendar();
-  const Rect previous = header().controlBounds(0);
-  const Rect input_toggle = header().controlBounds(4);
+  const Rect previous = header().controlBounds(HeaderControl::kPrevious);
+  const Rect input_toggle = header().controlBounds(HeaderControl::kToggleInput);
   EXPECT_EQ(Scaled(32), previous.height());
   EXPECT_EQ(Scaled(40), input_toggle.height());
   EXPECT_EQ(input_toggle.yMax() + 1, previous.yMin());
@@ -1058,7 +1060,7 @@ TEST_F(DatePickerRender, AdjacentMonthHasNoSelectionMarker) {
   expectSingleWrites();
 
   device_.reset();
-  panel().activateHeader(3);
+  panel().activateHeader(HeaderControl::kNext);
   app_.refresh();
   expectSingleWrites();
   EXPECT_EQ(selected, panel().session().draft);
@@ -1190,7 +1192,7 @@ TEST_F(DatePickerRender, DisabledPressAndMonthNavigationCannotLeaveRipple) {
   EXPECT_FALSE(body().isClicking());
   const Rect enabled = body().cellBounds(18);
   body().onSingleTapUp(enabled.xMin() + 4, enabled.yMin() + 4);
-  const Rect next = header().controlBounds(3);
+  const Rect next = header().controlBounds(HeaderControl::kNext);
   header().onSingleTapUp(next.xMin() + 4, next.yMin() + 4);
   EXPECT_FALSE(body().isClicking());
   EXPECT_EQ(CivilDay::FromYmd(2024, 3, 1), panel().session().month);
@@ -1208,7 +1210,7 @@ TEST_F(DatePickerRender, FocusFeedbackBelongsToIndividualControls) {
   open();
   const Color background = localPixel(panel(), 20, 4);
   EXPECT_EQ(background, localPixel(body(), 2, 2));
-  const Rect next = header().controlBounds(3);
+  const Rect next = header().controlBounds(HeaderControl::kNext);
   header().onSingleTapUp(next.xMin() + next.width() / 2,
                          next.yMin() + next.height() / 2);
   app_.refresh();
@@ -1230,12 +1232,14 @@ TEST_F(DatePickerRender, HeaderLabelsFitCompactWidth) {
               month);
     roo_display::StringViewLabel label(month, style.font(), Color(),
                                        style.fontOptions());
-    EXPECT_LE(label.anchorExtents().width(), header().controlBounds(1).width())
+    EXPECT_LE(label.anchorExtents().width(),
+              header().controlBounds(HeaderControl::kMonth).width())
         << std::string(month.data(), month.size());
   }
   roo_display::StringViewLabel year("9999", style.font(), Color(),
                                     style.fontOptions());
-  EXPECT_LE(year.anchorExtents().width(), header().controlBounds(2).width());
+  EXPECT_LE(year.anchorExtents().width(),
+            header().controlBounds(HeaderControl::kYear).width());
 }
 
 // Verifies the fitted month grid settles each pixel once on entry, cursor

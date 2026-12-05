@@ -15,6 +15,8 @@
 
 namespace roo_windows::material3 {
 namespace {
+using HeaderControl = internal::DatePickerHeader::Control;
+
 using internal::DatePickerMode;
 using roo_time::CivilDay;
 
@@ -63,7 +65,9 @@ void CheckPicker(const char* name, int width, int height, DatePickerMode mode,
     ASSERT_NE(nullptr, header);
     const int nominal_cell =
         Scaled(48 + 4 * static_cast<int>(panel.session().density()));
-    for (int control = 0; control < 5; ++control) {
+    for (HeaderControl control :
+         {HeaderControl::kPrevious, HeaderControl::kMonth, HeaderControl::kYear,
+          HeaderControl::kNext, HeaderControl::kToggleInput}) {
       EXPECT_GE(header->controlBounds(control).width(),
                 std::min(Scaled(32), nominal_cell));
       EXPECT_GE(header->controlBounds(control).height(), nominal_cell);
@@ -81,7 +85,7 @@ void CheckPicker(const char* name, int width, int height, DatePickerMode mode,
   } else if (options.feedback == Feedback::kHeaderPress) {
     auto& header = *static_cast<internal::DatePickerHeader*>(
         static_cast<Widget&>(panel).focusChildAt(0));
-    const Rect control = header.controlBounds(3);
+    const Rect control = header.controlBounds(HeaderControl::kNext);
     header.onShowPress(control.xMin() + control.width() / 2,
                        control.yMin() + control.height() / 2);
   }

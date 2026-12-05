@@ -14,6 +14,8 @@
 
 namespace roo_windows::material3 {
 namespace {
+using HeaderControl = internal::DatePickerHeader::Control;
+
 using internal::DatePickerMode;
 using roo_time::CivilDay;
 
@@ -207,7 +209,7 @@ TEST_F(DatePickerPresentation, MonthAndYearNavigationPreservesDraft) {
   panel().selectMonth(2025, 2);
   EXPECT_EQ(CivilDay::FromYmd(2025, 2, 1), picker_.displayedMonth());
   EXPECT_EQ(leap_day, panel().session().draft);
-  panel().activateHeader(3);
+  panel().activateHeader(HeaderControl::kNext);
   EXPECT_EQ(CivilDay::FromYmd(2025, 3, 1), picker_.displayedMonth());
   EXPECT_EQ(leap_day, panel().session().draft);
   panel().session().accept();
@@ -225,7 +227,7 @@ TEST_F(DatePickerPresentation, EmptyInputCanSwitchToCalendar) {
   EXPECT_FALSE(panel().input()->hasError());
   panel().session().accept();
   ASSERT_TRUE(picker_.isOpen());
-  panel().activateHeader(4);
+  panel().activateHeader(HeaderControl::kToggleInput);
   EXPECT_EQ(DatePickerMode::kDays, panel().mode());
   EXPECT_FALSE(panel().session().draft.isValid());
   EXPECT_EQ(CivilDay::FromYmd(2024, 2, 1), picker_.displayedMonth());
@@ -256,7 +258,7 @@ TEST_F(DatePickerPresentation, InvalidInputCanRecoverLastValidDate) {
   ASSERT_TRUE(picker_.isOpen());
 
   input->setText("02/");
-  panel().activateHeader(4);
+  panel().activateHeader(HeaderControl::kToggleInput);
   EXPECT_EQ(DatePickerMode::kDays, panel().mode());
   EXPECT_EQ(CivilDay::FromYmd(2024, 2, 1), picker_.displayedMonth());
   EXPECT_EQ(leap_day, panel().visibleDraft());
@@ -342,11 +344,11 @@ TEST_F(DatePickerPresentation, YearPagesReachCivilLimits) {
   panel().setMode(DatePickerMode::kYears);
   app_.refresh();
   EXPECT_LE(panel().firstYear(), 9999);
-  panel().activateHeader(3);
+  panel().activateHeader(HeaderControl::kNext);
   app_.refresh();
   EXPECT_EQ(9961, panel().firstYear());
   panel().selectMonth(1, 1);
-  panel().activateHeader(0);
+  panel().activateHeader(HeaderControl::kPrevious);
   EXPECT_EQ(CivilDay::FromYmd(1, 1, 1), picker_.displayedMonth());
 }
 

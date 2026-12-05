@@ -65,16 +65,21 @@ CivilDay MonthStart(CivilDay day) {
 
 CivilDay ShiftMonth(CivilDay day, int delta) {
   if (!day.isValid()) return CivilDay::Invalid();
-  int64_t index = (day.year() - 1) * 12 + day.month() - 1;
+  int64_t index =
+      (day.year() - kFirstCivilYear) * kMonthsPerYear + day.month() - 1;
   index += delta;
-  if (index < 0 || index >= 9999 * 12) return CivilDay::Invalid();
-  return CivilDay::FromYmd(index / 12 + 1, index % 12 + 1, 1);
+  if (index < 0 || index >= kCalendarMonthCount) return CivilDay::Invalid();
+  return CivilDay::FromYmd(index / kMonthsPerYear + kFirstCivilYear,
+                           index % kMonthsPerYear + 1, 1);
 }
 
 CivilDay GridDay(CivilDay month, roo_time::DayOfWeek first_weekday, int cell) {
   month = MonthStart(month);
-  if (!month.isValid() || cell < 0 || cell >= 42) return CivilDay::Invalid();
-  int offset = (7 + month.dayOfWeek() - first_weekday) % 7;
+  if (!month.isValid() || cell < 0 || cell >= kCalendarDayCells) {
+    return CivilDay::Invalid();
+  }
+  const int offset =
+      (kDaysPerWeek + month.dayOfWeek() - first_weekday) % kDaysPerWeek;
   return month.addDays(cell - offset);
 }
 }  // namespace internal

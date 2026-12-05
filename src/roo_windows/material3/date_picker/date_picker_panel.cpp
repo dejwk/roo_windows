@@ -24,17 +24,34 @@
 namespace roo_windows::material3::internal {
 using roo_time::CivilDay;
 namespace {
+using HeaderControl = DatePickerHeader::Control;
+
 constexpr int kHeader = Scaled(112);
 constexpr int kFooter = Scaled(64);
 constexpr int kMonthSwipeDistance = Scaled(32);
-constexpr int kCalendarMonthCount = 9999 * 12;
+constexpr int kYearPageSize = 120;
+constexpr int kListColumns = 3;
+constexpr int kMonthListRows = kMonthsPerYear / kListColumns;
+constexpr int kWeekdayHeaderRows = 1;
+constexpr int kDayGridRows = kCalendarWeeks + kWeekdayHeaderRows;
+constexpr uint8_t kDirtyHeadline = 1u << static_cast<int>(HeaderControl::kNone);
+
+constexpr int FirstYearOnPage(int year) {
+  return kFirstCivilYear +
+         (year - kFirstCivilYear) / kYearPageSize * kYearPageSize;
+}
+
+constexpr uint8_t ControlBit(HeaderControl control) {
+  return 1u << static_cast<int>(control);
+}
 
 int MonthIndex(CivilDay month) {
-  return (month.year() - 1) * 12 + month.month() - 1;
+  return (month.year() - kFirstCivilYear) * kMonthsPerYear + month.month() - 1;
 }
 
 CivilDay MonthAtIndex(int index) {
-  return CivilDay::FromYmd(index / 12 + 1, index % 12 + 1, 1);
+  return CivilDay::FromYmd(index / kMonthsPerYear + kFirstCivilYear,
+                           index % kMonthsPerYear + 1, 1);
 }
 
 /// Resolves nominal calendar cells from the live calendar density policy.
@@ -242,34 +259,41 @@ DatePickerHeader::DatePickerHeader(ApplicationContext& context,
                                    DatePickerPanel& panel)
     : Widget(context),
       panel_(panel),
-      focused_control_(0),
-      navigation_style_(0),
-      abbreviated_months_(0) {}
+      focused_control_(Control::kPrevious),
+      navigation_style_(NavigationStyle::kLarge),
+      abbreviated_months_(false) {}
 
-Rect DatePickerHeader::controlBounds(int control) const {
+Rect DatePickerHeader::controlBounds(Control control) const {
   const int cell_size = CellSize(panel_);
   const YDim navigation_height =
       panel_.isDocked()
           ? height()
           : std::min<YDim>(cell_size,
                            std::max<YDim>(Scaled(24), height() - Scaled(40)));
-  if (control == 4)
-    return Rect(width() - cell_size, 0, width() - 1,
-                std::min<YDim>(cell_size, height() - navigation_height) - 1);
   const YDim y = height() - navigation_height;
-  if (control == 0) return Rect(0, y, cell_size - 1, height() - 1);
-  if (control == 3)
-    return Rect(width() - cell_size, y, width() - 1, height() - 1);
-  return control == 1
-             ? Rect(cell_size, y, cell_size + month_width_ - 1, height() - 1)
-             : Rect(cell_size + month_width_, y, width() - cell_size - 1,
-                    height() - 1);
+  switch (control) {
+    case Control::kPrevious:
+      return Rect(0, y, cell_size - 1, height() - 1);
+    case Control::kMonth:
+      return Rect(cell_size, y, cell_size + month_width_ - 1, height() - 1);
+    case Control::kYear:
+      return Rect(cell_size + month_width_, y, width() - cell_size - 1,
+                  height() - 1);
+    case Control::kNext:
+      return Rect(width() - cell_size, y, width() - 1, height() - 1);
+    case Control::kToggleInput:
+      return Rect(width() - cell_size, 0, width() - 1,
+                  std::min<YDim>(cell_size, y) - 1);
+    default:
+      return Rect();
+  }
 }
 
 const TextStyle& DatePickerHeader::navigationTextStyle() const {
-  return navigation_style_ == 0   ? text_style_label_large()
-         : navigation_style_ == 1 ? text_style_label_medium()
-                                  : text_style_label_small();
+  return navigation_style_ == NavigationStyle::kLarge ? text_style_label_large()
+         : navigation_style_ == NavigationStyle::kMedium
+             ? text_style_label_medium()
+             : text_style_label_small();
 }
 
 Dimensions DatePickerHeader::getSuggestedMinimumDimensions() const {
@@ -279,8 +303,8 @@ Dimensions DatePickerHeader::getSuggestedMinimumDimensions() const {
 
 roo::string_view DatePickerHeader::monthLabel(int month) const {
   const roo_locale::CalendarLocale& locale = panel_.session().locale();
-  return abbreviated_months_ != 0 ? locale.month_standalone_abbreviated[month]
-                                  : locale.month_standalone_wide[month];
+  return abbreviated_months_ ? locale.month_standalone_abbreviated[month]
+                             : locale.month_standalone_wide[month];
 }
 
 Dimensions DatePickerHeader::onMeasure(WidthSpec width, HeightSpec height) {
@@ -290,15 +314,18 @@ Dimensions DatePickerHeader::onMeasure(WidthSpec width, HeightSpec height) {
   int year_width = 0;
   // Prefer abbreviated locale forms to reducing the navigation typography.
   // Measure all months so the hit targets and format stay stable on navigation.
-  for (navigation_style_ = 0; navigation_style_ < 3; ++navigation_style_) {
+  for (NavigationStyle navigation :
+       {NavigationStyle::kLarge, NavigationStyle::kMedium,
+        NavigationStyle::kSmall}) {
+    navigation_style_ = navigation;
     const TextStyle& style = navigationTextStyle();
     roo_display::StringViewLabel year("9999", style.font(), Color(),
                                       style.fontOptions());
     year_width = std::max(Scaled(32), year.anchorExtents().width() + Scaled(8));
-    for (int abbreviated = 0; abbreviated < 2; ++abbreviated) {
+    for (bool abbreviated : {false, true}) {
       abbreviated_months_ = abbreviated;
       int month_width = 0;
-      for (int month = 0; month < 12; ++month) {
+      for (int month = 0; month < kMonthsPerYear; ++month) {
         roo_display::StringViewLabel label(monthLabel(month), style.font(),
                                            Color(), style.fontOptions());
         month_width = std::max<int>(month_width, label.anchorExtents().width());
@@ -310,18 +337,22 @@ Dimensions DatePickerHeader::onMeasure(WidthSpec width, HeightSpec height) {
       }
     }
   }
-  navigation_style_ = 2;
-  abbreviated_months_ = 1;
+  navigation_style_ = NavigationStyle::kSmall;
+  abbreviated_months_ = true;
   month_width_ = std::max(1, available - year_width);
   return Dimensions(
       w, height.resolveSize(getSuggestedMinimumDimensions().height()));
 }
 
-void DatePickerHeader::dirtyPart(int part) {
-  dirty_parts_ |= 1 << part;
-  setDirty(part == 5 ? Rect(0, 0, width() - CellSize(panel_) - 1,
-                            controlBounds(0).yMin() - 1)
-                     : controlBounds(part));
+void DatePickerHeader::dirtyControl(Control control) {
+  dirty_parts_ |= ControlBit(control);
+  setDirty(controlBounds(control));
+}
+
+void DatePickerHeader::dirtyHeadline() {
+  dirty_parts_ |= kDirtyHeadline;
+  setDirty(Rect(0, 0, width() - CellSize(panel_) - 1,
+                controlBounds(Control::kPrevious).yMin() - 1));
 }
 
 void DatePickerHeader::paint(PaintContext& ctx) const {
@@ -331,7 +362,7 @@ void DatePickerHeader::paint(PaintContext& ctx) const {
   const auto& colors = theme().material3Theme().color;
   Color bg = panel_.background();
   bool input = panel_.mode() == DatePickerMode::kInput;
-  const int navigation_top = controlBounds(0).yMin();
+  const int navigation_top = controlBounds(Control::kPrevious).yMin();
   const int title_height =
       navigation_top < Scaled(56) ? Scaled(16) : Scaled(24);
   if (!panel_.isDocked() && isInvalidated())
@@ -341,7 +372,8 @@ void DatePickerHeader::paint(PaintContext& ctx) const {
               text_style_label_large(), colors.onSurfaceVariant, bg,
               Rect(0, 0, width() - cell_size - 1, title_height - 1),
               roo_display::kLeft | roo_display::kMiddle);
-  if (!panel_.isDocked() && (isInvalidated() || (dirty_parts_ & (1 << 5)))) {
+  if (!panel_.isDocked() &&
+      (isInvalidated() || (dirty_parts_ & kDirtyHeadline) != 0)) {
     char text[64] = {};
     const CivilDay draft = panel_.visibleDraft();
     if (draft.isValid()) session.codec().format(draft, text, sizeof(text));
@@ -353,17 +385,20 @@ void DatePickerHeader::paint(PaintContext& ctx) const {
         Rect(0, title_height, width() - cell_size - 1, navigation_top - 1),
         roo_display::kLeft | roo_display::kMiddle);
   }
-  for (int control = 0; control < controlCount(); ++control) {
-    if (!isInvalidated() && !(dirty_parts_ & (1 << control))) continue;
+  for (int i = 0; i < controlCount(); ++i) {
+    const Control control = static_cast<Control>(i);
+    if (!isInvalidated() && (dirty_parts_ & ControlBit(control)) == 0) continue;
     Rect bounds = controlBounds(control);
     Color foreground = isFocused() && focused_control_ == control
                            ? colors.primary
                            : colors.onSurface;
     const bool feedback = control == focused_control_ &&
                           (getClickAnimation() != nullptr || isPressed());
-    if (control == 0 || control == 3 || control == 4) {
-      MonoIcon icon = control == 0 ? ic_filled_24_navigation_chevron_left()
-                      : control == 3
+    if (control == Control::kPrevious || control == Control::kNext ||
+        control == Control::kToggleInput) {
+      MonoIcon icon = control == Control::kPrevious
+                          ? ic_filled_24_navigation_chevron_left()
+                      : control == Control::kNext
                           ? ic_filled_24_navigation_chevron_right()
                           : (input ? ic_filled_24_action_calendar_today()
                                    : ic_filled_24_editor_mode_edit());
@@ -380,7 +415,7 @@ void DatePickerHeader::paint(PaintContext& ctx) const {
     } else {
       roo::string_view label;
       char year[16];
-      if (control == 1) {
+      if (control == Control::kMonth) {
         label = monthLabel(header_month.month() - 1);
       } else {
         std::snprintf(year, sizeof(year), "%d", header_month.year());
@@ -399,13 +434,17 @@ void DatePickerHeader::paint(PaintContext& ctx) const {
   dirty_parts_ = 0;
 }
 
-int DatePickerHeader::controlCount() const { return panel_.isDocked() ? 4 : 5; }
+int DatePickerHeader::controlCount() const {
+  return static_cast<int>(panel_.isDocked() ? Control::kToggleInput
+                                            : Control::kNone);
+}
 
-int DatePickerHeader::controlAt(XDim x, YDim y) const {
-  for (int control = 0; control < controlCount(); ++control) {
+DatePickerHeader::Control DatePickerHeader::controlAt(XDim x, YDim y) const {
+  for (int i = 0; i < controlCount(); ++i) {
+    const Control control = static_cast<Control>(i);
     if (controlBounds(control).contains(x, y)) return control;
   }
-  return -1;
+  return Control::kNone;
 }
 
 Rect DatePickerHeader::getClickFeedbackBounds() const {
@@ -413,28 +452,29 @@ Rect DatePickerHeader::getClickFeedbackBounds() const {
 }
 
 void DatePickerHeader::onShowPress(XDim x, YDim y) {
-  const int control = controlAt(x, y);
-  if (control < 0) return;
+  const Control control = controlAt(x, y);
+  if (control == Control::kNone) return;
   panel_.prepareInteraction(*this);
   if (isClicking() && !isPressed()) onCancel();
-  dirtyPart(focused_control_);
+  dirtyControl(focused_control_);
   focused_control_ = control;
-  dirtyPart(focused_control_);
+  dirtyControl(focused_control_);
   requestFocus();
   Widget::onShowPress(x, y);
 }
 
 void DatePickerHeader::onSingleTapUp(XDim x, YDim y) {
-  const int control = controlAt(x, y);
-  if (control < 0 || (isPressed() && control != focused_control_)) {
+  const Control control = controlAt(x, y);
+  if (control == Control::kNone ||
+      (isPressed() && control != focused_control_)) {
     onCancel();
     return;
   }
   panel_.prepareInteraction(*this);
   if (isClicking() && !isPressed()) onCancel();
-  dirtyPart(focused_control_);
+  dirtyControl(focused_control_);
   focused_control_ = control;
-  dirtyPart(focused_control_);
+  dirtyControl(focused_control_);
   requestFocus();
   Widget::onSingleTapUp(x, y);
 }
@@ -446,11 +486,12 @@ bool DatePickerHeader::onKeyEvent(const KeyEvent& event) {
     return false;
   if (event.code == KeyCode::kLeft || event.code == KeyCode::kRight) {
     onCancel();
-    dirtyPart(focused_control_);
+    dirtyControl(focused_control_);
     const int count = controlCount();
     const int step = event.code == KeyCode::kLeft ? count - 1 : 1;
-    focused_control_ = (focused_control_ + step) % count;
-    dirtyPart(focused_control_);
+    focused_control_ = static_cast<Control>(
+        (static_cast<int>(focused_control_) + step) % count);
+    dirtyControl(focused_control_);
     return true;
   }
   if (event.code == KeyCode::kEnter || event.code == KeyCode::kSpace) {
@@ -503,17 +544,18 @@ ClickActivationPolicy DatePickerBody::getClickActivationPolicy() const {
 }
 
 int DatePickerBody::cellCount() const {
-  return panel_.mode() == DatePickerMode::kDays ? 42
+  return panel_.mode() == DatePickerMode::kDays ? kCalendarDayCells
          : panel_.mode() == DatePickerMode::kMonths
-             ? 12
-             : std::min(120, 10000 - panel_.firstYear());
+             ? kMonthsPerYear
+             : std::min(kYearPageSize, kLastCivilYear - panel_.firstYear() + 1);
 }
 
 Dimensions DatePickerBody::getSuggestedMinimumDimensions() const {
   const int cell_size = CellSize(panel_);
-  return Dimensions(7 * cell_size, panel_.mode() == DatePickerMode::kDays
-                                       ? 7 * cell_size
-                                       : ((cellCount() + 2) / 3) * cell_size);
+  const int rows = panel_.mode() == DatePickerMode::kDays
+                       ? kDayGridRows
+                       : (cellCount() + kListColumns - 1) / kListColumns;
+  return Dimensions(kDaysPerWeek * cell_size, rows * cell_size);
 }
 
 Dimensions DatePickerBody::onMeasure(WidthSpec width, HeightSpec height) {
@@ -527,12 +569,13 @@ Dimensions DatePickerBody::onMeasure(WidthSpec width, HeightSpec height) {
   }
   abbreviated_months_ = false;
   if (panel_.mode() == DatePickerMode::kMonths) {
-    const TextStyle& style = CellTextStyle(h / 4, CellSize(panel_));
-    for (int month = 0; month < 12; ++month) {
+    const TextStyle& style =
+        CellTextStyle(h / kMonthListRows, CellSize(panel_));
+    for (int month = 0; month < kMonthsPerYear; ++month) {
       roo_display::StringViewLabel label(
           panel_.session().locale().month_standalone_wide[month], style.font(),
           Color(), style.fontOptions());
-      if (label.anchorExtents().width() + Scaled(8) > w / 3)
+      if (label.anchorExtents().width() + Scaled(8) > w / kListColumns)
         abbreviated_months_ = true;
     }
   }
@@ -541,10 +584,11 @@ Dimensions DatePickerBody::onMeasure(WidthSpec width, HeightSpec height) {
 
 Rect DatePickerBody::cellBounds(int index) const {
   const bool days = panel_.mode() == DatePickerMode::kDays;
-  const int columns = days ? 7 : 3;
+  const int columns = days ? kDaysPerWeek : kListColumns;
   const int column = index % columns;
-  const int row = index / columns + (days ? 1 : 0);
-  const int rows = days ? 7 : (cellCount() + 2) / 3;
+  const int row = index / columns + (days ? kWeekdayHeaderRows : 0);
+  const int rows =
+      days ? kDayGridRows : (cellCount() + kListColumns - 1) / kListColumns;
   return Rect(column * width() / columns, row * height() / rows,
               (column + 1) * width() / columns - 1,
               (row + 1) * height() / rows - 1);
@@ -562,22 +606,24 @@ void DatePickerBody::paint(PaintContext& ctx) const {
       animation == nullptr ? 1.0f : animation->progress();
   const float progress =
       raw_progress * raw_progress * (3.0f - 2.0f * raw_progress);
-  const bool transition =
-      days && animation != nullptr && transition_from_ != -2;
+  const bool transition = days && animation != nullptr &&
+                          transition_from_ != kNoSelectionTransition;
 
   if (days && full) {
-    for (int col = 0; col < 7; ++col) {
+    for (int col = 0; col < kDaysPerWeek; ++col) {
       const Rect first = cellBounds(col);
       PaintText(
           ctx,
-          session.locale().weekday_narrow[(col + session.firstWeekday()) % 7],
+          session.locale()
+              .weekday_narrow[(col + session.firstWeekday()) % kDaysPerWeek],
           CellTextStyle(first.height(), CellSize(panel_)),
           colors.onSurfaceVariant, background(),
           Rect(first.xMin(), 0, first.xMax(), first.yMin() - 1));
     }
   }
-  const int old_selection = days ? selectedCell(painted_draft_, month) : -1;
-  const int new_selection = days ? selectedCell(session.draft, month) : -1;
+  const int old_selection =
+      days ? selectedCell(painted_draft_, month) : kNoCell;
+  const int new_selection = days ? selectedCell(session.draft, month) : kNoCell;
   for (int i = 0; i < cellCount(); ++i) {
     Rect cell = cellBounds(i);
     if (!ctx.localClip().intersects(cell)) continue;
@@ -657,13 +703,15 @@ void DatePickerBody::activate(int index) {
 
 int DatePickerBody::cellAt(XDim x, YDim y) const {
   const bool days = panel_.mode() == DatePickerMode::kDays;
-  const int columns = days ? 7 : 3;
-  const int rows = days ? 7 : (cellCount() + 2) / 3;
-  if (x < 0 || y < 0 || x >= width() || y >= height()) return -1;
-  const int row = ((y + 1) * rows - 1) / height() - (days ? 1 : 0);
-  if (row < 0) return -1;
+  const int columns = days ? kDaysPerWeek : kListColumns;
+  const int rows =
+      days ? kDayGridRows : (cellCount() + kListColumns - 1) / kListColumns;
+  if (x < 0 || y < 0 || x >= width() || y >= height()) return kNoCell;
+  const int row =
+      ((y + 1) * rows - 1) / height() - (days ? kWeekdayHeaderRows : 0);
+  if (row < 0) return kNoCell;
   const int index = row * columns + ((x + 1) * columns - 1) / width();
-  return index < cellCount() ? index : -1;
+  return index < cellCount() ? index : kNoCell;
 }
 
 bool DatePickerBody::cellEnabled(int index) const {
@@ -680,9 +728,11 @@ void DatePickerBody::dirtyCell(int index) {
 }
 
 int DatePickerBody::selectedCell(CivilDay day, CivilDay month) const {
-  if (!day.isValid() || MonthStart(day) != month) return -1;
-  return (7 + month.dayOfWeek() - panel_.session().firstWeekday()) % 7 +
-         day.day() - 1;
+  if (!day.isValid() || MonthStart(day) != month) return kNoCell;
+  const int offset =
+      (kDaysPerWeek + month.dayOfWeek() - panel_.session().firstWeekday()) %
+      kDaysPerWeek;
+  return offset + day.day() - 1;
 }
 
 Rect DatePickerBody::getClickFeedbackBounds() const {
@@ -695,7 +745,7 @@ void DatePickerBody::onShowPress(XDim x, YDim y) {
   if (!supportsTap() || !cellEnabled(index)) return;
   panel_.prepareInteraction(*this);
   if (isClicking() && !isPressed()) onCancel();
-  transition_from_ = -2;
+  transition_from_ = kNoSelectionTransition;
   if (isDayTouch()) {
     pressed_cell_ = index;
     setPressed(true);
@@ -732,7 +782,7 @@ void DatePickerBody::onSingleTapUp(XDim x, YDim y) {
     const CivilDay day =
         GridDay(month(), panel_.session().firstWeekday(), index);
     transition_from_ = day == panel_.session().draft
-                           ? -2
+                           ? kNoSelectionTransition
                            : selectedCell(panel_.session().draft, month());
   }
   dirtyCell(cursor_);
@@ -746,7 +796,7 @@ void DatePickerBody::onClicked() {
   if (pressed_cell_ >= 0) {
     dirtyCell(cursor_);
     cursor_ = pressed_cell_;
-    pressed_cell_ = -1;
+    pressed_cell_ = kNoCell;
     requestFocus();
     dirtyCell(cursor_);
   }
@@ -766,7 +816,7 @@ void DatePickerBody::onDown(XDim, YDim) {
 
 void DatePickerBody::onCancel() {
   Widget::onCancel();
-  pressed_cell_ = -1;
+  pressed_cell_ = kNoCell;
 }
 
 void DatePickerBody::applyPendingDayTap() {
@@ -781,7 +831,7 @@ void DatePickerBody::onClickAnimationChanged(float) {
   // Keep the departing and arriving cells as separate damage rectangles, so
   // distant selections do not repaint the unchanged dates between them.
   if (transition_from_ >= 0) invalidateInterior(cellBounds(transition_from_));
-  if (getClickAnimation() == nullptr) transition_from_ = -2;
+  if (getClickAnimation() == nullptr) transition_from_ = kNoSelectionTransition;
 }
 
 void DatePickerBody::resetCursor() {
@@ -791,7 +841,9 @@ void DatePickerBody::resetCursor() {
   if (panel_.mode() == DatePickerMode::kDays) {
     const CivilDay month = this->month();
     dirtyCell(selectedCell(painted_draft_, month));
-    const int offset = (7 + month.dayOfWeek() - session.firstWeekday()) % 7;
+    const int offset =
+        (kDaysPerWeek + month.dayOfWeek() - session.firstWeekday()) %
+        kDaysPerWeek;
     cursor_ = offset +
               ((session.draft.isValid() && MonthStart(session.draft) == month)
                    ? session.draft.day() - 1
@@ -799,7 +851,7 @@ void DatePickerBody::resetCursor() {
     if (!cellEnabled(cursor_)) {
       cursor_ = 0;
       while (cursor_ < cellCount() && !cellEnabled(cursor_)) ++cursor_;
-      if (cursor_ == cellCount()) cursor_ = -1;
+      if (cursor_ == cellCount()) cursor_ = kNoCell;
     }
   } else if (panel_.mode() == DatePickerMode::kMonths) {
     cursor_ = session.month.month() - 1;
@@ -820,12 +872,15 @@ bool DatePickerBody::onKeyEvent(const KeyEvent& event) {
     return false;
   }
   const int previous_cursor = cursor_;
-  int columns = panel_.mode() == DatePickerMode::kDays ? 7 : 3;
+  const int columns =
+      panel_.mode() == DatePickerMode::kDays ? kDaysPerWeek : kListColumns;
   int next = cursor_;
   switch (event.code) {
     case KeyCode::kPageUp:
     case KeyCode::kPageDown:
-      panel_.activateHeader(event.code == KeyCode::kPageUp ? 0 : 3);
+      panel_.activateHeader(event.code == KeyCode::kPageUp
+                                ? HeaderControl::kPrevious
+                                : HeaderControl::kNext);
       return true;
     case KeyCode::kLeft:
       --next;
@@ -1143,8 +1198,8 @@ BorderStyle DatePickerPanel::getBorderStyle() const {
 Dimensions DatePickerPanel::getSuggestedMinimumDimensions() const {
   const int cell_size = CellSize(*this);
   const int inset = InsetSize(*this);
-  return Dimensions(7 * cell_size + 2 * inset,
-                    HeaderHeight(*this, false, 0) + 7 * cell_size +
+  return Dimensions(kDaysPerWeek * cell_size + 2 * inset,
+                    HeaderHeight(*this, false, 0) + kDayGridRows * cell_size +
                         FooterHeight(*this, false, 0) + inset);
 }
 
@@ -1280,7 +1335,7 @@ void DatePickerPanel::selectDate(CivilDay day) {
   }
   if (session_.draft == day) return;
   session_.draft = day;
-  header_.dirtyPart(5);
+  header_.dirtyHeadline();
   updateSelection();
 }
 
@@ -1298,24 +1353,37 @@ void DatePickerPanel::prepareInteraction(Widget& source) {
   if (&source != &active) active.onCancel();
 }
 
-void DatePickerPanel::activateHeader(int control) {
-  if (control == 4) {
-    setMode(mode_ == DatePickerMode::kInput ? DatePickerMode::kDays
-                                            : DatePickerMode::kInput);
-  } else if (control == 1 || control == 2) {
-    const DatePickerMode list =
-        control == 1 ? DatePickerMode::kMonths : DatePickerMode::kYears;
-    setMode(mode_ == list ? DatePickerMode::kDays : list);
-  } else if (mode_ == DatePickerMode::kYears) {
-    first_year_ =
-        std::max(1, std::min(9961, first_year_ + (control == 0 ? -120 : 120)));
+void DatePickerPanel::activateHeader(HeaderControl control) {
+  switch (control) {
+    case HeaderControl::kToggleInput:
+      setMode(mode_ == DatePickerMode::kInput ? DatePickerMode::kDays
+                                              : DatePickerMode::kInput);
+      return;
+    case HeaderControl::kMonth:
+    case HeaderControl::kYear: {
+      const DatePickerMode list = control == HeaderControl::kMonth
+                                      ? DatePickerMode::kMonths
+                                      : DatePickerMode::kYears;
+      setMode(mode_ == list ? DatePickerMode::kDays : list);
+      return;
+    }
+    case HeaderControl::kNone:
+      return;
+    case HeaderControl::kPrevious:
+    case HeaderControl::kNext:
+      break;
+  }
+  const int direction = control == HeaderControl::kPrevious ? -1 : 1;
+  if (mode_ == DatePickerMode::kYears) {
+    first_year_ = std::clamp(first_year_ + direction * kYearPageSize,
+                             kFirstCivilYear, FirstYearOnPage(kLastCivilYear));
     body_.resetCursor();
     viewport_.scrollToTop();
     reveal_pending_ = true;
     requestLayout();
     body_.invalidateInterior();
   } else if (mode_ != DatePickerMode::kInput) {
-    shiftDisplayedMonth(control == 0 ? -1 : 1);
+    shiftDisplayedMonth(direction);
   }
 }
 
@@ -1344,8 +1412,10 @@ void DatePickerPanel::displayMonth(CivilDay month) {
 }
 
 void DatePickerPanel::invalidateMonthLabels(CivilDay previous, CivilDay next) {
-  if (previous.month() != next.month()) header_.dirtyPart(1);
-  if (previous.year() != next.year()) header_.dirtyPart(2);
+  if (previous.month() != next.month())
+    header_.dirtyControl(HeaderControl::kMonth);
+  if (previous.year() != next.year())
+    header_.dirtyControl(HeaderControl::kYear);
 }
 
 void DatePickerPanel::setMode(DatePickerMode mode) {
@@ -1365,8 +1435,9 @@ void DatePickerPanel::setMode(DatePickerMode mode) {
   mode_ = mode;
   focus_pending_ = true;
   reveal_pending_ = true;
-  if (mode == DatePickerMode::kYears)
-    first_year_ = (session_.month.year() - 1) / 120 * 120 + 1;
+  if (mode == DatePickerMode::kYears) {
+    first_year_ = FirstYearOnPage(session_.month.year());
+  }
   if (input_) {
     syncing_input_ = true;
     if (mode == DatePickerMode::kInput) {
@@ -1413,7 +1484,7 @@ void DatePickerPanel::inputChanged() {
                      roo_time::TextStatus::kOk &&
                  session_.enabled(parsed);
   if (input_valid_) session_.draft = parsed;
-  if (previous != visibleDraft()) header_.dirtyPart(5);
+  if (previous != visibleDraft()) header_.dirtyHeadline();
   if (empty || input_valid_) {
     input_->clearError();
   } else {

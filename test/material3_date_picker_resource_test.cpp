@@ -74,6 +74,8 @@ void operator delete[](void* p, size_t) noexcept { FreeAllocation(p); }
 
 namespace roo_windows::material3 {
 namespace {
+using HeaderControl = internal::DatePickerHeader::Control;
+
 class DatePickerResource
     : public test_support::RooWindowsRenderTestSized<400, 576> {};
 
@@ -136,7 +138,8 @@ TEST_F(DatePickerResource, NavigationDoesNotAllocate) {
     allocations = 0;
     tracking = pass == 1;
     for (int i = 0; i < 24; ++i) {
-      panel.activateHeader(i % 2 ? 0 : 3);
+      panel.activateHeader(i % 2 ? HeaderControl::kPrevious
+                                 : HeaderControl::kNext);
       panel.selectDate(roo_time::CivilDay::FromYmd(2024, 2, i % 28 + 1));
     }
     panel.setMode(internal::DatePickerMode::kMonths);

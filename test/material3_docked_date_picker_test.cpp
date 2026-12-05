@@ -12,6 +12,8 @@
 
 namespace roo_windows::material3 {
 namespace {
+using HeaderControl = internal::DatePickerHeader::Control;
+
 using roo_time::CivilDay;
 class TestPanel : public Panel {
  public:
@@ -139,7 +141,7 @@ TEST_F(DockedDatePickerTest, CalendarAffordanceOpensAndRestoresFocus) {
             static_cast<Widget&>(panel()).focusChildAt(2)->visibility());
   EXPECT_EQ(Visibility::kGone,
             static_cast<Widget&>(panel()).focusChildAt(3)->visibility());
-  panel().activateHeader(4);
+  panel().activateHeader(HeaderControl::kToggleInput);
   EXPECT_EQ(internal::DatePickerMode::kDays, panel().mode());
   EXPECT_EQ(nullptr, panel().input());
   EXPECT_EQ(BackResult::kHandled, owner_.requestBack(BackSource::kEscapeKey));
@@ -215,7 +217,7 @@ TEST_F(CompactDockedDatePickerTest, PromotedCalendarRequiresConfirmation) {
   app_.refresh();
   ASSERT_TRUE(field_->isPickerOpen());
   EXPECT_EQ(CivilDay::FromYmd(2024, 2, 29), field_->date());
-  panel().activateHeader(4);
+  panel().activateHeader(HeaderControl::kToggleInput);
   ASSERT_NE(nullptr, panel().input());
   EXPECT_EQ(selected, panel().visibleDraft());
   panel().session().accept();

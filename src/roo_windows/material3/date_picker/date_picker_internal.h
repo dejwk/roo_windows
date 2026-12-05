@@ -20,6 +20,16 @@ class DatePickerPanel;
 /// Owner-painted header with five keyboard/touch controls.
 class DatePickerHeader final : public Widget {
  public:
+  /// Header navigation controls in keyboard traversal order.
+  enum class Control : uint8_t {
+    kPrevious,
+    kMonth,
+    kYear,
+    kNext,
+    kToggleInput,
+    kNone,
+  };
+
   /// Borrows the session panel for header state and actions.
   DatePickerHeader(ApplicationContext& context, DatePickerPanel& panel);
 
@@ -59,7 +69,7 @@ class DatePickerHeader final : public Widget {
   void paint(PaintContext& ctx) const override;
 
   /// Returns a header-local hit rectangle for one of the five controls.
-  Rect controlBounds(int control) const;
+  Rect controlBounds(Control control) const;
 
   /// Returns the measured navigation style used by month and year labels.
   const TextStyle& navigationTextStyle() const;
@@ -67,8 +77,11 @@ class DatePickerHeader final : public Widget {
   /// Returns a full or abbreviated standalone month name for this header.
   roo::string_view monthLabel(int month) const;
 
-  /// Marks one control (0–4) or the draft headline (5) as changed.
-  void dirtyPart(int part);
+  /// Marks a navigation control as changed.
+  void dirtyControl(Control control);
+
+  /// Marks the draft headline as changed.
+  void dirtyHeadline();
 
   /// Returns fixed target geometry without measuring children.
   Dimensions getSuggestedMinimumDimensions() const override;
@@ -79,17 +92,19 @@ class DatePickerHeader final : public Widget {
   Rect getDirectPaintExclusionBounds() const override { return Rect(); }
 
  private:
+  enum class NavigationStyle : uint8_t { kLarge, kMedium, kSmall };
+
   /// Returns the number of controls exposed by the current presentation.
   int controlCount() const;
 
-  /// Returns the control under a header-local point, or -1 outside controls.
-  int controlAt(XDim x, YDim y) const;
+  /// Returns the control under a header-local point, or Control::kNone.
+  Control controlAt(XDim x, YDim y) const;
 
   DatePickerPanel& panel_;
   XDim month_width_ = 0;
-  uint8_t focused_control_ : 3;
-  uint8_t navigation_style_ : 2;
-  uint8_t abbreviated_months_ : 1;
+  Control focused_control_ : 3;
+  NavigationStyle navigation_style_ : 2;
+  bool abbreviated_months_ : 1;
   mutable uint8_t dirty_parts_ = 0;
 };
 
@@ -169,6 +184,9 @@ class DatePickerBody final : public SurfaceWidget {
   Dimensions onMeasure(WidthSpec width, HeightSpec height) override;
 
  private:
+  static constexpr int8_t kNoCell = -1;
+  static constexpr int8_t kNoSelectionTransition = -2;
+
   /// Identifies a day tap delivered by the touch dispatcher.
   bool isDayTouch() const;
 
@@ -193,14 +211,14 @@ class DatePickerBody final : public SurfaceWidget {
   DatePickerPanel& panel_;
   roo_time::CivilDay month_;
   int16_t cursor_ = 0;
-  int8_t pressed_cell_ = -1;
+  int8_t pressed_cell_ = kNoCell;
   // A completed paint snapshot collapses repeated edits without a cell bitmap.
   mutable roo_time::CivilDay painted_draft_;
-  mutable int16_t painted_cursor_ = -1;
+  mutable int16_t painted_cursor_ = kNoCell;
   mutable bool painted_focused_ : 1;
   bool abbreviated_months_ : 1;
-  // -2 means no selection transition; -1 means previously unselected.
-  int8_t transition_from_ = -2;
+  // kNoCell means the month previously had no selected cell.
+  int8_t transition_from_ = kNoSelectionTransition;
 };
 
 /// Scrolls one grid or list and resolves exposed pixels to the picker surface.
@@ -333,7 +351,7 @@ class DatePickerPanel final : public Material3Container {
   void prepareInteraction(Widget& source);
 
   /// Dispatches previous, month, year, next or input-toggle activation.
-  void activateHeader(int control);
+  void activateHeader(DatePickerHeader::Control control);
 
   /// Changes body and restores the last valid draft when leaving numeric input.
   void setMode(DatePickerMode mode);
@@ -454,7 +472,7 @@ class DatePickerPanel final : public Material3Container {
   std::unique_ptr<Input> input_;
   std::unique_ptr<DatePickerCalendar> calendar_;
   DatePickerMode mode_ = DatePickerMode::kDays;
-  int16_t first_year_ = 1;
+  int16_t first_year_ = kFirstCivilYear;
   bool full_screen_ : 1;
   bool docked_ : 1;
   bool syncing_input_ : 1;

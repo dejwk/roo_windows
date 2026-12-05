@@ -70,6 +70,15 @@ const DateTextCodec& DefaultDateTextCodec();
 
 namespace internal {
 
+inline constexpr int kFirstCivilYear = 1;
+inline constexpr int kLastCivilYear = 9999;
+inline constexpr int kMonthsPerYear = 12;
+inline constexpr int kCalendarMonthCount =
+    (kLastCivilYear - kFirstCivilYear + 1) * kMonthsPerYear;
+inline constexpr int kDaysPerWeek = 7;
+inline constexpr int kCalendarWeeks = 6;
+inline constexpr int kCalendarDayCells = kDaysPerWeek * kCalendarWeeks;
+
 /// Returns the first day of a valid date's month, or invalid.
 roo_time::CivilDay MonthStart(roo_time::CivilDay day);
 
