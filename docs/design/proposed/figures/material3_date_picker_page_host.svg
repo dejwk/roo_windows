@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 292" role="img" aria-labelledby="title description">
+  <title id="title">Calendar page rotation with stable blit wrappers</title>
+  <desc id="description">A 240 pixel viewport shows February in wrapper B. A 60 pixel drag reveals the first 60 pixels of March in wrapper C. After settling, March retains wrapper C and April replaces January in wrapper A.</desc>
+  <defs>
+    <clipPath id="rest"><rect x="46" y="87" width="240" height="84"/></clipPath>
+    <clipPath id="moving"><rect x="376" y="87" width="240" height="84"/></clipPath>
+    <clipPath id="settled"><rect x="706" y="87" width="240" height="84"/></clipPath>
+    <marker id="arrow" viewBox="0 0 8 8" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0 0 L8 4 L0 8z" fill="#455565"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="292" fill="#fff"/>
+  <g font-family="sans-serif" fill="#172b3a">
+    <text x="46" y="35" font-size="22" font-weight="bold">Calendar page rotation</text>
+    <g font-size="16" font-weight="bold">
+      <text x="46" y="70">Before swipe</text>
+      <text x="376" y="70">60 px into a leftward swipe</text>
+      <text x="706" y="70">After release and settle</text>
+    </g>
+    <g font-size="14" text-anchor="middle">
+      <g clip-path="url(#rest)">
+        <rect x="46" y="87" width="240" height="84" fill="#e2ecfd"/>
+        <text x="166" y="136">February · B</text>
+      </g>
+      <g clip-path="url(#moving)">
+        <rect x="316" y="87" width="240" height="84" fill="#e2ecfd"/>
+        <rect x="556" y="87" width="240" height="84" fill="#ddf3e7"/>
+        <text x="436" y="136">February · B</text>
+        <text x="586" y="126">Mar</text>
+        <text x="586" y="145">C</text>
+      </g>
+      <g clip-path="url(#settled)">
+        <rect x="706" y="87" width="240" height="84" fill="#ddf3e7"/>
+        <text x="826" y="136">March · C</text>
+      </g>
+    </g>
+    <rect x="46" y="87" width="240" height="84" fill="none" stroke="#455565" stroke-width="1.5"/>
+    <rect x="376" y="87" width="240" height="84" fill="none" stroke="#455565" stroke-width="1.5"/>
+    <rect x="706" y="87" width="240" height="84" fill="none" stroke="#455565" stroke-width="1.5"/>
+    <line x1="616" y1="190" x2="556" y2="190" stroke="#455565" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <line x1="662" y1="55" x2="662" y2="244" stroke="#d7dee4" stroke-width="1.5"/>
+    <line x1="332" y1="55" x2="332" y2="244" stroke="#d7dee4" stroke-width="1.5"/>
+    <g font-size="14">
+      <text x="46" y="219">A · January   B · February   C · March</text>
+      <text x="376" y="219">The viewport clips both moving wrappers.</text>
+      <text x="706" y="219">B · February   C · March   A · April</text>
+      <text x="706" y="241">March keeps C. A is rebound to April.</text>
+      <text x="46" y="269" fill="#455565">A, B and C identify the same wrappers throughout. The outlined viewport is 240 px wide.</text>
+    </g>
+  </g>
+</svg>
