@@ -620,6 +620,106 @@ TEST_F(HorizontalPageHostRenderTest, RevealedStripRepaintsWithBlitSupport) {
   EXPECT_EQ(QuantizeToArgb4444(color::Red), pixelAt(40, 20));
 }
 
+class RecycledColorPage : public ColorBoxWidget {
+ public:
+  explicit RecycledColorPage(ApplicationContext& context)
+      : ColorBoxWidget(context, color::Red, Dimensions(120, 60)) {
+    setMargins(MarginSize::kNone);
+  }
+
+  Color background() const override { return fill; }
+
+  Color fill = color::Red;
+};
+
+class RecycledColorHost : public TestHorizontalPageHost {
+ public:
+  explicit RecycledColorHost(ApplicationContext& context)
+      : TestHorizontalPageHost(context),
+        first_(context),
+        second_(context),
+        third_(context) {
+    setRecycledPages(5, 1, {&first_, &second_, &third_});
+  }
+
+  ~RecycledColorHost() override { clearPages(); }
+
+  RecycledColorPage& pageAt(int position) {
+    return static_cast<RecycledColorPage&>(
+        static_cast<BlitCacheContainer&>(getChild(position)).getChild(0));
+  }
+
+ protected:
+  void onBindRecycledPage(Widget& page, int logical_index) override {
+    constexpr std::array<Color, 5> kColors = {
+        color::Red, color::Green, color::Blue, color::Yellow, color::White};
+    static_cast<RecycledColorPage&>(page).fill = kColors[logical_index];
+  }
+
+ private:
+  RecycledColorPage first_;
+  RecycledColorPage second_;
+  RecycledColorPage third_;
+};
+
+// Verifies an animated settle keeps the incoming wrapper and the next drag
+// reveals the rebound neighbor. Initial, dirty, and invalidated paints write
+// each covered pixel once.
+TEST_F(HorizontalPageHostRenderTest, RecycledWindowPaintsAfterAnimatedSettle) {
+  // Initialize the window before counting writes from the first host paint.
+  refresh();
+  auto host = std::make_unique<RecycledColorHost>(context());
+  RecycledColorHost* host_ptr = host.get();
+  RecycledColorPage& incoming = host_ptr->pageAt(2);
+  const Container* wrapper = incoming.parent();
+  app_.add(std::move(host), Box(0, 0, kWidth - 1, kHeight - 1));
+
+  auto expect_full_frame = [&](const char* pass, Color expected) {
+    SCOPED_TRACE(pass);
+    EXPECT_EQ(0u, offscreen_.blitCalls());
+    EXPECT_EQ(static_cast<uint32_t>(kWidth * kHeight),
+              offscreen_.outputPixels());
+    for (int16_t y = 0; y < kHeight; ++y) {
+      for (int16_t x = 0; x < kWidth; ++x) {
+        ASSERT_EQ(1, offscreen_.outputWritesAt(x, y)) << x << ", " << y;
+        ASSERT_EQ(QuantizeToArgb4444(expected), pixelAt(x, y))
+            << x << ", " << y;
+      }
+    }
+  };
+  offscreen_.resetCounters();
+  refresh();
+  expect_full_frame("initial", color::Green);
+
+  host_ptr->onDragStart(0, 0);
+  host_ptr->onDrag(0, 0, -70, 0);
+  host_ptr->onFling(0, 0, -500, 0);
+  refresh();
+  delay(220);
+  refresh();
+  ASSERT_EQ(2, host_ptr->currentIndex());
+  EXPECT_EQ(&incoming, &host_ptr->pageAt(1));
+  EXPECT_EQ(wrapper, incoming.parent());
+  EXPECT_EQ(QuantizeToArgb4444(color::Blue), pixelAt(10, 20));
+
+  offscreen_.resetCounters();
+  incoming.fill = color::Magenta;
+  incoming.setDirty();
+  refresh();
+  expect_full_frame("dirty", color::Magenta);
+
+  offscreen_.resetCounters();
+  app_.root().invalidateInterior();
+  refresh();
+  expect_full_frame("invalidated", color::Magenta);
+
+  host_ptr->onDragStart(0, 0);
+  host_ptr->onDrag(0, 0, -30, 0);
+  refresh();
+  EXPECT_EQ(QuantizeToArgb4444(color::Magenta), pixelAt(10, 20));
+  EXPECT_EQ(QuantizeToArgb4444(color::Yellow), pixelAt(110, 20));
+}
+
 // Verifies page margins expose the host background and a blitted partial
 // repaint produces the same pixels as repainting the entire screen.
 TEST_F(HorizontalPageHostRenderTest, MarginedPagesPreserveRepaintCorrectness) {

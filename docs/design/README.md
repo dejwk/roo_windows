@@ -116,6 +116,7 @@ motion pauses. It does not restore paint interruption.
 
 | Design | Dependency status |
 | --- | --- |
+| [Date picker month paging with HorizontalPageHost](proposed/material3_date_picker_page_host_design.md) | Proposed host reuse with recyclable month pages, edge-only paging, and framebuffer blits. |
 | [Partial transparency and deferred foreground rendering](proposed/partial_transparency_rendering_design.md) | Usage guidance for existing invalidation and overlay hooks, including shaped containers and caller-selected alpha caches. The consumer change is in roo_dashboard's ModernRadialGauge; no framework API change or implementation rollout is needed. |
 | Display runtime Phase 7 task-bounded transient coverage | Phase 6 input is implemented. Phase 7 is reconciled as task-bounded attachment of the one shared window host layer, retaining one active-presentation authority and explicit interaction owner; the extension remains unimplemented. |
 | Display runtime Phase 8 migration and cost audit | Phases 2–6 and the shared display-wide host are implemented. Task-bounded coverage in Phase 7 remains proposed; final migration documentation, resource audit, and hardware validation belong to Phase 8. |

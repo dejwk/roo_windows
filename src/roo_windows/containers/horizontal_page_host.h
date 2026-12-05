@@ -12,10 +12,8 @@
 
 namespace roo_windows {
 
-/// Viewport-sized host that keeps one selected content page active.
-///
-/// Phase 1 behavior supports programmatic page selection and current-page-only
-/// layout. Swipe and settle animation hooks are reserved for later phases.
+/// Viewport-sized host that settles on one page and keeps its neighbors ready
+/// for horizontal swipes.
 class HorizontalPageHost : public Container {
  public:
   /// Creates an empty page host.
@@ -28,13 +26,14 @@ class HorizontalPageHost : public Container {
 
   /// Appends a page to the host's backing page list.
   ///
-  /// The first page added becomes the current page.
+  /// The first page added becomes the current page. Calls during a recycled
+  /// page configuration have no effect.
   void addPage(WidgetRef page);
 
   /// Removes all pages and detaches any active children.
   void clearPages();
 
-  /// Returns the number of stored pages.
+  /// Returns the number of logical pages.
   int pageCount() const;
 
   /// Returns the currently settled page index, or -1 when empty.
@@ -50,13 +49,41 @@ class HorizontalPageHost : public Container {
   /// Selects a new current page.
   ///
   /// Returns false if the index is out of range or already selected.
-  /// In phase 2, adjacent targets animate and non-adjacent targets snap.
+  /// With animation enabled, adjacent targets animate and distant targets snap.
   bool setCurrentIndex(int index, bool animate = true);
 
   /// Clears invalidated viewport regions left uncovered by active pages.
   void paint(PaintContext& ctx) const override;
 
  protected:
+  /// Shows many logical pages with three caller-owned widgets. A logical page
+  /// is an item indexed from zero to @p logical_count minus one. Each widget
+  /// in @p pages can display any of those items.
+  ///
+  /// Starts with the item at @p initial_index selected. The host calls
+  /// onBindRecycledPage() for that item and its available neighbors before
+  /// returning, without selection notifications. For example, when selection
+  /// moves from index 10 to 11, the widgets for 10 and 11 stay attached. The
+  /// widget that displayed 9 is then bound to 12, when 12 exists.
+  ///
+  /// Requires an empty host, a positive count, and an in-range initial index.
+  /// Supply three distinct non-null widgets from the host's context. Each
+  /// widget must be unparented and outside the host's ancestor chain, and live
+  /// until clearPages() or host destruction. Returns false on invalid input
+  /// and leaves the host as it was.
+  bool setRecycledPages(int logical_count, int initial_index,
+                        const std::array<Widget*, 3>& pages);
+
+  /// Populates @p page with the content at @p logical_index whenever the host
+  /// assigns it to that item. The widget can hold state from an earlier item.
+  /// Set or reset item-specific state from the model during this call, and
+  /// request layout if the widget's size changes. The host invalidates the
+  /// widget's blit wrapper after the callback.
+  ///
+  /// The callback may update the page and its contents. Configure the host
+  /// and change the selected index outside the callback.
+  virtual void onBindRecycledPage(Widget& page, int logical_index);
+
   /// Hook called after the settled page index changes.
   virtual void onSettledIndexChanged(int old_index, int new_index);
 
@@ -122,15 +149,19 @@ class HorizontalPageHost : public Container {
   /// Binds slots to pages according to the current settled index.
   void syncActiveSlots();
 
+  /// Retains overlapping bindings and assigns the rest of the recycled window.
+  void syncRecycledSlots();
+
   /// Assigns one slot to one page using a borrowed child attachment.
   void bindSlotToPage(SlotId slot_id, int page_index);
 
   /// Detaches the current page from the specified slot.
   void clearSlot(SlotId slot_id);
 
-  /// Returns the idx-th active child in fixed slot order.
-  Widget* activeChildAt(int idx);
-  const Widget* activeChildAt(int idx) const;
+  const ActiveSlot* findActiveSlot(int page_index) const;
+
+  /// Returns the idx-th active child in logical order.
+  BlitCacheContainer* activeChildAt(int idx) const;
 
   /// Positions active pages based on the current fractional page position.
   void updateActivePagePositions();
@@ -168,6 +199,7 @@ class HorizontalPageHost : public Container {
   bool intercepted_gesture_;
   bool reconcile_when_presented_;
 
+  int recycled_page_count_ = 0;
   int settled_index_;
   int target_index_;
   float raw_drag_position_;

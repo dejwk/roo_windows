@@ -50,6 +50,50 @@ None of those is the right abstraction for horizontally settled pages that:
 That interaction deserves its own container design rather than being improvised
 inside `Tabs`, `ScrollablePanel`, or application code.
 
+## Recycled page windows
+
+`addPage()` registers a widget for each page, as a tabbed view typically does.
+A calendar can have 119,988 months. A swipe needs widgets for only the selected
+month and the immediately adjacent months.
+
+A **logical page** is an item identified by its index, such as a month in the
+calendar. A **recycled page** is a reusable widget that can display any one of
+those items. The **page window** is the settled index and its available
+neighbors. To **bind** a widget, the host assigns it a logical index and calls
+`onBindRecycledPage()`. The subclass supplies the content for that index.
+
+Suppose February is selected and the user swipes forward to March. The same
+three widgets are present before and after the animation.
+
+| Widget | Before the swipe | After the animation settles |
+| --- | --- | --- |
+| A | January | April |
+| B | February (selected) | February |
+| C | March | March (selected) |
+
+Only A is rebound. The subclass updates A's calendar to April once January
+is offscreen. B and C stay attached to their own blit wrappers and retain the
+state in their widgets. The host invalidates A's wrapper when rebinding it so
+its next paint uses April's contents. A widget's state goes with the widget.
+Keep anything that must survive a page leaving the window in the model and
+restore it by logical index when the widget is bound again.
+
+A subclass opts in by calling `setRecycledPages()` on an empty host with the
+total logical page count, the initial index, and three distinct, unparented
+widgets from the host's context. The host binds the initial window during the
+call. The caller keeps all three widgets alive through `clearPages()` or host
+destruction. The subclass updates the widget synchronously in the bind
+callback and requests layout when its size changes.
+
+A distant jump binds only the destination window. At an endpoint, the spare
+widget stays detached until a neighbor needs it. Child traversal follows
+logical page order. Exact measurement uses the selected page, and wrap-content
+measurement uses the current window.
+
+Call `clearPages()` before changing the configuration or returning to
+`addPage()`. See the [API declaration](../../../src/roo_windows/containers/horizontal_page_host.h)
+and [date picker integration design](../proposed/material3_date_picker_page_host_design.md).
+
 ## Background
 
 ### Current Status in `roo_windows`

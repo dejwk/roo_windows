@@ -51,7 +51,7 @@ HorizontalPageHost::~HorizontalPageHost() {
 }
 
 void HorizontalPageHost::addPage(WidgetRef page) {
-  if (page.get() == nullptr) return;
+  if (page.get() == nullptr || recycled_page_count_ != 0) return;
   pages_.push_back(std::move(page));
   page_to_slot_.push_back(-1);
   if (settled_index_ < 0) {
@@ -69,6 +69,45 @@ void HorizontalPageHost::addPage(WidgetRef page) {
   updateActivePagePositions();
 }
 
+bool HorizontalPageHost::setRecycledPages(int logical_count, int initial_index,
+                                          const std::array<Widget*, 3>& pages) {
+  if (!pages_.empty() || initial_index < 0 || initial_index >= logical_count) {
+    return false;
+  }
+  if (pages[0] == pages[1] || pages[0] == pages[2] || pages[1] == pages[2]) {
+    return false;
+  }
+  const Widget* root = this;
+  while (root->parent() != nullptr) {
+    root = root->parent();
+  }
+  for (const Widget* page : pages) {
+    if (page == nullptr || page->parent() != nullptr || page == root ||
+        !sharesContextWith(*page)) {
+      return false;
+    }
+  }
+
+  pages_.reserve(kSlotCount);
+  for (Widget* page : pages) {
+    pages_.emplace_back(*page);
+  }
+  recycled_page_count_ = logical_count;
+  settled_index_ = initial_index;
+  target_index_ = initial_index;
+  raw_drag_position_ = initial_index;
+  page_position_ = initial_index;
+  syncActiveSlots();
+  requestLayout();
+  invalidateInterior();
+  return true;
+}
+
+void HorizontalPageHost::onBindRecycledPage(Widget& page, int logical_index) {
+  (void)page;
+  (void)logical_index;
+}
+
 void HorizontalPageHost::clearPages() {
   cancelSettle();
   dragging_ = false;
@@ -79,6 +118,7 @@ void HorizontalPageHost::clearPages() {
   }
   pages_.clear();
   page_to_slot_.clear();
+  recycled_page_count_ = 0;
   settled_index_ = -1;
   target_index_ = -1;
   raw_drag_position_ = 0.0f;
@@ -87,7 +127,9 @@ void HorizontalPageHost::clearPages() {
   invalidateInterior();
 }
 
-int HorizontalPageHost::pageCount() const { return pages_.size(); }
+int HorizontalPageHost::pageCount() const {
+  return recycled_page_count_ != 0 ? recycled_page_count_ : pages_.size();
+}
 
 int HorizontalPageHost::currentIndex() const { return settled_index_; }
 
@@ -126,17 +168,20 @@ Dimensions HorizontalPageHost::onMeasure(WidthSpec width, HeightSpec height) {
   }
 
   if (width.kind() == EXACTLY && height.kind() == EXACTLY) {
-    BlitCacheContainer* current = active_slots_[kCurrentSlot].wrapper;
-    if (current != nullptr && active_slots_[kCurrentSlot].attached) {
-      current->measure(width, height);
+    const ActiveSlot* current = findActiveSlot(settled_index_);
+    if (current != nullptr) {
+      current->wrapper->measure(width, height);
     }
     return Dimensions(width.value(), height.value());
   }
 
   XDim max_width = 0;
   YDim max_height = 0;
-  for (WidgetRef& page : pages_) {
-    Dimensions d = MeasureChildWithMargins(*page, width, height);
+  const bool recycled = recycled_page_count_ != 0;
+  const int count = recycled ? getChildrenCount() : pageCount();
+  for (int i = 0; i < count; ++i) {
+    Widget& page = recycled ? *activeChildAt(i)->child() : *pages_[i];
+    Dimensions d = MeasureChildWithMargins(page, width, height);
     max_width = std::max(max_width, d.width());
     max_height = std::max(max_height, d.height());
   }
@@ -260,6 +305,11 @@ const Widget& HorizontalPageHost::getChild(int idx) const {
 }
 
 void HorizontalPageHost::syncActiveSlots() {
+  if (recycled_page_count_ != 0) {
+    syncRecycledSlots();
+    return;
+  }
+
   int prev_idx = settled_index_ - 1;
   int next_idx = settled_index_ + 1;
 
@@ -282,6 +332,37 @@ void HorizontalPageHost::syncActiveSlots() {
     bindSlotToPage(kNextSlot, next_idx);
   } else {
     clearSlot(kNextSlot);
+  }
+}
+
+void HorizontalPageHost::syncRecycledSlots() {
+  const int first = std::max(0, settled_index_ - 1);
+  const int last = std::min(recycled_page_count_ - 1, settled_index_ + 1);
+  for (int index = first; index <= last; ++index) {
+    if (findActiveSlot(index) != nullptr) continue;
+
+    // A window contains at most one logical page per slot. If an index is
+    // missing, a slot is either unbound or bound outside the new window.
+    for (int i = 0; i < kSlotCount; ++i) {
+      ActiveSlot& slot = active_slots_[i];
+      if (slot.page_index >= first && slot.page_index <= last) continue;
+      if (!slot.attached) {
+        attachChild(WidgetRef(*slot.wrapper));
+        slot.page = pages_[i].get();
+        slot.wrapper->setChild(WidgetRef(*slot.page));
+        slot.attached = true;
+      }
+      slot.page_index = index;
+      onBindRecycledPage(*slot.page, index);
+      slot.wrapper->invalidateInterior();
+      break;
+    }
+  }
+  for (int i = 0; i < kSlotCount; ++i) {
+    const ActiveSlot& slot = active_slots_[i];
+    if (slot.attached && (slot.page_index < first || slot.page_index > last)) {
+      clearSlot(static_cast<SlotId>(i));
+    }
   }
 }
 
@@ -329,24 +410,30 @@ void HorizontalPageHost::clearSlot(SlotId slot_id) {
   slot.page_index = -1;
 }
 
-Widget* HorizontalPageHost::activeChildAt(int idx) {
-  DCHECK(idx >= 0);
-  int found = 0;
-  for (ActiveSlot& slot : active_slots_) {
-    if (!slot.attached) continue;
-    if (found == idx) return slot.wrapper;
-    ++found;
+const HorizontalPageHost::ActiveSlot* HorizontalPageHost::findActiveSlot(
+    int page_index) const {
+  for (const ActiveSlot& slot : active_slots_) {
+    if (slot.attached && slot.page_index == page_index) return &slot;
   }
-  CHECK(false);
   return nullptr;
 }
 
-const Widget* HorizontalPageHost::activeChildAt(int idx) const {
+BlitCacheContainer* HorizontalPageHost::activeChildAt(int idx) const {
   DCHECK(idx >= 0);
   int found = 0;
   for (const ActiveSlot& slot : active_slots_) {
     if (!slot.attached) continue;
-    if (found == idx) return slot.wrapper;
+    if (recycled_page_count_ != 0) {
+      // Recycled wrappers rotate. Rank them by index even during binding,
+      // when only part of the window may be attached.
+      int rank = 0;
+      for (const ActiveSlot& other : active_slots_) {
+        if (other.attached && other.page_index < slot.page_index) ++rank;
+      }
+      if (rank == idx) return slot.wrapper;
+    } else if (found == idx) {
+      return slot.wrapper;
+    }
     ++found;
   }
   CHECK(false);
