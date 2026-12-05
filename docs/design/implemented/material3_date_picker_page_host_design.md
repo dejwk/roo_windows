@@ -61,9 +61,10 @@ grid pan independently of the host’s month transition.
 Each recycled page stays paired with its blit wrapper. After a successful
 settle, the visible incoming page becomes the settled page and keeps its
 wrapper and scroll position. The fully offscreen page on the far side is
-rebound to the new neighbor. The panel updates its month header from the
-settled index. The month/year lists and numeric input remain separate modes of
-that same panel.
+rebound to the new neighbor. The header labels follow the month nearest the
+viewport center, changing halfway through a drag or settle. The picker
+commits the displayed month when the host settles. The month and year lists
+and numeric input remain separate modes of the same panel.
 
 ![Three reusable calendar views at rest, midway through a swipe, and after settling](figures/material3_date_picker_page_host.svg)
 

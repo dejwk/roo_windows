@@ -190,6 +190,19 @@ void HorizontalPageHost::onTargetIndexChanged(int old_index, int new_index) {
   (void)new_index;
 }
 
+int HorizontalPageHost::nearestIndex() const {
+  if (settled_index_ < 0) return -1;
+  if (page_offset_ >= 0.5f)
+    return std::min(settled_index_ + 1, pageCount() - 1);
+  if (page_offset_ <= -0.5f) return std::max(settled_index_ - 1, 0);
+  return settled_index_;
+}
+
+void HorizontalPageHost::onNearestIndexChanged(int old_index, int new_index) {
+  (void)old_index;
+  (void)new_index;
+}
+
 Dimensions HorizontalPageHost::onMeasure(WidthSpec width, HeightSpec height) {
   if (pageCount() == 0) {
     return Dimensions(width.resolveSize(0), height.resolveSize(0));
@@ -265,10 +278,12 @@ void HorizontalPageHost::onDrag(XDim x, YDim y, XDim dx, YDim dy) {
   if (!dragging_ || pageCount() <= 1 || width() <= 0 || settled_index_ < 0) {
     return;
   }
+  const int old_nearest = nearestIndex();
   raw_drag_offset_ -= (float)dx / (float)width();
   page_offset_ = applyEdgeResistance(raw_drag_offset_);
   setTargetIndex(resolveGestureSettleTarget(0));
   updateActivePagePositions();
+  notifyNearestIndexChanged(old_nearest);
 }
 
 void HorizontalPageHost::onFling(XDim x, YDim y, XDim vx, YDim vy) {
@@ -522,11 +537,13 @@ void HorizontalPageHost::snapToIndex(int target_index) {
   setTargetIndex(target_index);
 
   int old_index = settled_index_;
+  const int old_nearest = nearestIndex();
   settled_index_ = target_index;
   raw_drag_offset_ = 0.0f;
   page_offset_ = 0.0f;
   syncActiveSlots();
   updateActivePagePositions();
+  notifyNearestIndexChanged(old_nearest);
   if (old_index != settled_index_) {
     requestLayout();
     onSettledIndexChanged(old_index, settled_index_);
@@ -535,6 +552,7 @@ void HorizontalPageHost::snapToIndex(int target_index) {
 
 void HorizontalPageHost::reconcileToTarget() {
   if (pageCount() == 0 || target_index_ < 0) return;
+  const int old_nearest = nearestIndex();
   settled_index_ = Clamp(target_index_, 0, pageCount() - 1);
   target_index_ = settled_index_;
   raw_drag_offset_ = 0.0f;
@@ -543,6 +561,7 @@ void HorizontalPageHost::reconcileToTarget() {
   syncActiveSlots();
   updateActivePagePositions();
   requestLayout();
+  notifyNearestIndexChanged(old_nearest);
 }
 
 void HorizontalPageHost::setTargetIndex(int target_index) {
@@ -555,6 +574,11 @@ void HorizontalPageHost::setTargetIndex(int target_index) {
   int old_index = target_index_;
   target_index_ = target_index;
   onTargetIndexChanged(old_index, target_index_);
+}
+
+void HorizontalPageHost::notifyNearestIndexChanged(int old_index) {
+  const int nearest = nearestIndex();
+  if (nearest != old_index) onNearestIndexChanged(old_index, nearest);
 }
 
 int HorizontalPageHost::resolveGestureSettleTarget(XDim velocity_x) const {
@@ -591,8 +615,10 @@ void HorizontalPageHost::onAnimationFrame(AnimationTag tag,
   }
   // The wrappers' movement damages old and new bounds while preserving
   // framebuffer copy sources. Content changes invalidate their own pixels.
+  const int old_nearest = nearestIndex();
   page_offset_ = sample.value;
   updateActivePagePositions();
+  notifyNearestIndexChanged(old_nearest);
 }
 
 void HorizontalPageHost::onAnimationFinished(AnimationTag tag,

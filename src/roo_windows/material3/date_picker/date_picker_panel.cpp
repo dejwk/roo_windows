@@ -327,6 +327,7 @@ void DatePickerHeader::dirtyPart(int part) {
 void DatePickerHeader::paint(PaintContext& ctx) const {
   const int cell_size = CellSize(panel_);
   const DatePickerSession& session = panel_.session();
+  const CivilDay header_month = panel_.headerMonth();
   const auto& colors = theme().material3Theme().color;
   Color bg = panel_.background();
   bool input = panel_.mode() == DatePickerMode::kInput;
@@ -380,9 +381,9 @@ void DatePickerHeader::paint(PaintContext& ctx) const {
       roo::string_view label;
       char year[16];
       if (control == 1) {
-        label = monthLabel(session.month.month() - 1);
+        label = monthLabel(header_month.month() - 1);
       } else {
-        std::snprintf(year, sizeof(year), "%d", session.month.year());
+        std::snprintf(year, sizeof(year), "%d", header_month.year());
         label = year;
       }
       if (feedback) {
@@ -921,6 +922,10 @@ const DatePickerViewport& DatePickerCalendar::settledViewport() const {
   return viewportAt(childPosition(currentIndex()));
 }
 
+CivilDay DatePickerCalendar::nearestMonth() const {
+  return MonthAtIndex(nearestIndex());
+}
+
 void DatePickerCalendar::updateSelection() {
   for (int i = 0; i < getChildrenCount(); ++i) {
     viewportAt(i).body().resetCursor();
@@ -968,6 +973,11 @@ void DatePickerCalendar::onDragStart(XDim x, YDim y) {
     }
   }
   HorizontalPageHost::onDragStart(x, y);
+}
+
+void DatePickerCalendar::onNearestIndexChanged(int old_index, int new_index) {
+  panel_.invalidateMonthLabels(MonthAtIndex(old_index),
+                               MonthAtIndex(new_index));
 }
 
 void DatePickerCalendar::onSettledIndexChanged(int old_index, int new_index) {
@@ -1102,6 +1112,11 @@ void DatePickerPanel::parkCalendar() {
 bool DatePickerPanel::isPaging() const {
   const DatePickerCalendar* calendar = activeCalendar();
   return calendar != nullptr && calendar->isPageInMotion();
+}
+
+CivilDay DatePickerPanel::headerMonth() const {
+  const DatePickerCalendar* calendar = activeCalendar();
+  return calendar != nullptr ? calendar->nearestMonth() : session_.month;
 }
 
 void DatePickerPanel::resetPageMotion() {
@@ -1321,9 +1336,14 @@ void DatePickerPanel::shiftDisplayedMonth(int delta) {
 }
 
 void DatePickerPanel::displayMonth(CivilDay month) {
+  const CivilDay previous = session_.month;
   session_.month = month;
-  header_.dirtyPart(1);
-  header_.dirtyPart(2);
+  if (activeCalendar() == nullptr) invalidateMonthLabels(previous, month);
+}
+
+void DatePickerPanel::invalidateMonthLabels(CivilDay previous, CivilDay next) {
+  if (previous.month() != next.month()) header_.dirtyPart(1);
+  if (previous.year() != next.year()) header_.dirtyPart(2);
 }
 
 void DatePickerPanel::setMode(DatePickerMode mode) {

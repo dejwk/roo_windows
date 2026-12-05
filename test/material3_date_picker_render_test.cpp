@@ -421,6 +421,85 @@ TEST_F(DatePickerPortrait, FittedDaysSwipeToAdjacentMonths) {
   EXPECT_EQ(returned, raster_);
 }
 
+// Verifies the pinned month and year follow the halfway point in either
+// direction, including during settle, while the model waits for completion.
+TEST_F(DatePickerPortrait, HeaderLabelsFollowTheNearestMonth) {
+  const CivilDay december = CivilDay::FromYmd(2024, 12, 1);
+  const CivilDay january = CivilDay::FromYmd(2025, 1, 1);
+  picker_.setDisplayedMonth(december);
+  open();
+  const CivilDay draft = panel().session().draft;
+
+  auto label_pixels = [&](int control) {
+    XDim left;
+    YDim top;
+    header().getAbsoluteOffset(left, top);
+    const Rect label = header().controlBounds(control).translate(left, top);
+    std::vector<roo::byte> pixels;
+    for (YDim y = label.yMin(); y <= label.yMax(); ++y) {
+      const auto begin =
+          raster_.begin() + 2 * (y * display_.width() + label.xMin());
+      pixels.insert(pixels.end(), begin, begin + 2 * label.width());
+    }
+    return pixels;
+  };
+  const auto december_pixels = label_pixels(1);
+  const auto old_year_pixels = label_pixels(2);
+  const int width = bodyHost().width();
+  const int y = bodyHost().height() / 2;
+  const int start = width * 4 / 5;
+  const int quarter = start - width / 4;
+  const int beyond_half = start - width * 3 / 5;
+  touchCalendar(true, start, y);
+  touchCalendar(true, quarter, y);
+  frameAfter(0);
+  expectSingleWrites();
+  EXPECT_TRUE(december_pixels == label_pixels(1));
+  EXPECT_TRUE(old_year_pixels == label_pixels(2));
+
+  touchCalendar(true, beyond_half, y);
+  frameAfter(0);
+  expectSingleWrites();
+  const auto january_pixels = label_pixels(1);
+  const auto new_year_pixels = label_pixels(2);
+  EXPECT_TRUE(december_pixels != january_pixels);
+  EXPECT_TRUE(old_year_pixels != new_year_pixels);
+  EXPECT_EQ(december, picker_.displayedMonth());
+  EXPECT_EQ(draft, panel().session().draft);
+
+  touchCalendar(true, quarter, y);
+  frameAfter(0);
+  expectSingleWrites();
+  EXPECT_TRUE(december_pixels == label_pixels(1));
+  EXPECT_TRUE(old_year_pixels == label_pixels(2));
+  touchCalendar(false, quarter, y);
+  frameAfter(0);
+  EXPECT_TRUE(december_pixels == label_pixels(1));
+
+  frameAfter(65);
+  expectSingleWrites();
+  EXPECT_TRUE(january_pixels == label_pixels(1));
+  EXPECT_TRUE(new_year_pixels == label_pixels(2));
+  EXPECT_EQ(december, picker_.displayedMonth());
+  frameAfter(200);
+  EXPECT_EQ(january, picker_.displayedMonth());
+  EXPECT_EQ(draft, panel().session().draft);
+  EXPECT_TRUE(january_pixels == label_pixels(1));
+
+  touchCalendar(true, width / 5, y);
+  touchCalendar(true, width * 4 / 5, y);
+  frameAfter(0);
+  EXPECT_TRUE(december_pixels == label_pixels(1));
+  app_.gesture_detector().cancel();
+  touchCalendar(false, width * 4 / 5, y);
+  frameAfter(0);
+  frameAfter(65);
+  expectSingleWrites();
+  EXPECT_TRUE(january_pixels == label_pixels(1));
+  EXPECT_TRUE(new_year_pixels == label_pixels(2));
+  EXPECT_EQ(january, picker_.displayedMonth());
+}
+
 // Verifies a brief release before a swipe cannot select a day, while a genuine
 // tap still selects after its feedback completes.
 TEST_F(DatePickerPortrait, InterruptedDayTapDoesNotSelectDuringSwipe) {

@@ -114,6 +114,14 @@ class HorizontalPageHost : public Container {
   /// Hook called when the gesture/programmatic target page changes.
   virtual void onTargetIndexChanged(int old_index, int new_index);
 
+  /// Returns the page nearest the viewport center, or -1 when empty.
+  /// A neighbor takes over at half a page of displacement in its direction.
+  int nearestIndex() const;
+
+  /// Refreshes dependent views when the nearest page changes during motion,
+  /// a snap, or presentation reconciliation.
+  virtual void onNearestIndexChanged(int old_index, int new_index);
+
   /// Measures as one viewport, not a strip width.
   Dimensions onMeasure(WidthSpec width, HeightSpec height) override;
 
@@ -202,6 +210,9 @@ class HorizontalPageHost : public Container {
 
   /// Updates the transient target page and notifies subclasses on changes.
   void setTargetIndex(int target_index);
+
+  /// Delivers a nearest-page change after updating the page positions.
+  void notifyNearestIndexChanged(int old_index);
 
   /// Chooses gesture settle target from drag offset and optional fling speed.
   int resolveGestureSettleTarget(XDim velocity_x) const;

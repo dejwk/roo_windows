@@ -198,7 +198,9 @@ The [month pager design](material3_date_picker_page_host_design.md) uses three
 views for the selected month and its immediate neighbors. Each view holds a
 day grid and its scrollable viewport. When February settles on March, the
 February and March views keep their widgets and wrappers. The view that
-displayed January is rebound to April after it leaves the viewport.
+displayed January is rebound to April after it leaves the viewport. The
+month and year labels switch halfway through the page transition, including
+during the release animation.
 
 The incoming month starts at the edge facing the outgoing month. It carries
 the outgoing vertical scroll offset, clamped to its scroll range. When the
@@ -283,8 +285,8 @@ destinations together and found at most one write per pixel per frame.
 
 | Output path | Paint pixels | Copied pixels | Total refresh time in one emulator run |
 | --- | ---: | ---: | ---: |
-| Repaint | 218,368 | 0 | 7.16 ms |
-| Blit | 81,792 | 136,576 | 4.20 ms |
+| Repaint | 216,448 | 0 | 6.95 ms |
+| Blit | 79,872 | 136,576 | 3.38 ms |
 
 Ten selection-update frames recorded 258 allocations through the existing
 `roo_display` glyph-stream renderer. Upstream glyph allocation remains a

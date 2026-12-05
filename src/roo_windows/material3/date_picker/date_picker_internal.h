@@ -248,6 +248,9 @@ class DatePickerCalendar final : public HorizontalPageHost {
   DatePickerViewport& settledViewport();
   const DatePickerViewport& settledViewport() const;
 
+  /// Returns the month nearest the viewport center.
+  roo_time::CivilDay nearestMonth() const;
+
   /// Refreshes the focus cursor and selection damage of each bound grid.
   void updateSelection();
 
@@ -260,6 +263,7 @@ class DatePickerCalendar final : public HorizontalPageHost {
   bool canStartPageDrag(int direction) const override;
   int releasePageDelta(float offset_in_pages, XDim velocity_x) const override;
   void onDragStart(XDim x, YDim y) override;
+  void onNearestIndexChanged(int old_index, int new_index) override;
   void onSettledIndexChanged(int old_index, int new_index) override;
 
  private:
@@ -337,6 +341,9 @@ class DatePickerPanel final : public Material3Container {
   /// Returns the draft shown in the headline and eligible for confirmation.
   roo_time::CivilDay visibleDraft() const;
 
+  /// Returns the month and year shown in the header navigation labels.
+  roo_time::CivilDay headerMonth() const;
+
   /// Updates an enabled draft date and accepts it in an anchored calendar.
   void selectDate(roo_time::CivilDay day);
 
@@ -395,6 +402,8 @@ class DatePickerPanel final : public Material3Container {
   Widget& bodyHost();
   void parkCalendar();
   void displayMonth(roo_time::CivilDay month);
+  void invalidateMonthLabels(roo_time::CivilDay previous,
+                             roo_time::CivilDay next);
 
   /// Fixed Cancel or OK action borrowing the active panel.
   class Action final : public Button {
