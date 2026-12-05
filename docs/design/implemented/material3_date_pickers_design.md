@@ -92,6 +92,11 @@ calendar to input formats the draft. The calendar toggle is available with
 empty or invalid input. It restores the last valid draft and displays its
 month, or keeps the previously displayed month when there is no draft.
 
+Numeric entry keeps the calendar toggle in the header and hides month and year
+navigation. A floating dialog wraps the date field and actions and moves above
+the on-screen keyboard while editing. On a display that requires full-screen
+promotion, the picker keeps its full-screen surface.
+
 Completion detaches the surface, restores focus, and frees session state
 before delivering exactly one terminal hook: `onAccepted(day)` or
 `onDismissed(reason)`. Hooks may destroy or reopen the presenter. Cancellation
@@ -325,6 +330,5 @@ regressions pass. The example builds; interactive hardware checks were not run.
 
 - Simultaneous editing of the docked source while its calendar is open.
 - Live anchor tracking and repositioning during a session.
-- Dynamic input-only panel height.
 - Range selection and richer locale-specific headline formatting.
 - Upstream allocation-free glyph rendering.

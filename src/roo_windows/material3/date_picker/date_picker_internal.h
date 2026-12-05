@@ -332,8 +332,14 @@ class DatePickerPanel final : public Material3Container {
   /// Focuses the active calendar body or numeric input on admission.
   Widget* preferredFocusChild() override;
 
-  /// Returns fixed target geometry without measuring children.
+  /// Returns the calendar or date input's preferred content size.
   Dimensions getSuggestedMinimumDimensions() const override;
+
+  /// Returns the calendar footprint used to decide full-screen promotion.
+  Dimensions calendarDimensions() const;
+
+  /// Positions the current modal body in the window or above its keyboard.
+  Rect modalBounds(const Rect& window) const;
 
   /// Returns the smallest viewport supported at the current theme density.
   Dimensions minimumViewportDimensions() const;
@@ -409,6 +415,9 @@ class DatePickerPanel final : public Material3Container {
   /// Returns the lazy input widget, or null before input is first requested.
   TextField* input() { return input_.get(); }
 
+  /// @copydoc input()
+  const TextField* input() const { return input_.get(); }
+
  protected:
   int getChildrenCount() const override { return input_ ? 5 : 4; }
   Widget& getChild(int index) override;
@@ -420,6 +429,9 @@ class DatePickerPanel final : public Material3Container {
   friend class DatePickerCalendar;
 
   DatePickerCalendar* activeCalendar() const;
+  /// Resolves placement of a hosted modal after its body or keyboard changes.
+  Rect resolveLayoutBounds(const Rect& offered) const;
+
   Widget& bodyHost();
   void parkCalendar();
   void displayMonth(roo_time::CivilDay month);

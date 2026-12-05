@@ -178,7 +178,7 @@ PresentationStartResult DatePickerSession::show(Task& task,
   const Rect window = task.window().root().bounds();
   bool docked = anchor != nullptr;
   panel.setDocked(docked);
-  const Dimensions desired = panel.getSuggestedMinimumDimensions();
+  const Dimensions desired = panel.calendarDimensions();
   const int margin = Scaled(16);
   // Below this size even pinned actions and one full calendar target cannot
   // fit.
@@ -198,9 +198,7 @@ PresentationStartResult DatePickerSession::show(Task& task,
                  .bounds;
     fits = !bounds.intersects(*anchor);
   } else if (fits) {
-    const int x = (window.width() - desired.width()) / 2;
-    const int y = (window.height() - desired.height()) / 2;
-    bounds = Rect(x, y, x + desired.width() - 1, y + desired.height() - 1);
+    bounds = panel.modalBounds(window);
   }
   if (!fits) {
     docked = false;

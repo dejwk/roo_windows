@@ -1131,6 +1131,73 @@ TEST_F(DatePickerRender, DockedCalendarRepaintsOnce) {
 }
 
 #if ROO_WINDOWS_ENABLE_SOFTWARE_KEYBOARD
+// Verifies the modal wraps the input and error text, hides calendar controls,
+// and repaints exposed pixels as the body changes or the keyboard opens.
+TEST_F(DatePickerRender, FloatingInputWrapsContentAndAvoidsKeyboard) {
+  open();
+  expectSingleWrites();
+  const Rect calendar = panel().parent_bounds();
+  const auto tap_toggle = [&] {
+    const Rect toggle = header().controlBounds(HeaderControl::kToggleInput);
+    const int x = toggle.xMin() + toggle.width() / 2;
+    const int y = toggle.yMin() + toggle.height() / 2;
+    touchWidget(header(), true, x, y);
+    touchWidget(header(), false, x, y);
+    frameAfter(0);
+    expectSingleWrites();
+  };
+  tap_toggle();
+  ASSERT_EQ(internal::DatePickerMode::kInput, panel().mode());
+  for (HeaderControl control : {HeaderControl::kPrevious, HeaderControl::kMonth,
+                                HeaderControl::kYear, HeaderControl::kNext}) {
+    EXPECT_TRUE(header().controlBounds(control).empty());
+    panel().activateHeader(control);
+    EXPECT_EQ(internal::DatePickerMode::kInput, panel().mode());
+  }
+  const Rect wrapped = panel().parent_bounds();
+  EXPECT_LT(wrapped.height(), calendar.height() / 2);
+  EXPECT_EQ(wrapped.width(), calendar.width());
+  const Widget& confirm = *static_cast<Widget&>(panel()).focusChildAt(3);
+  const YDim action_height = confirm.height();
+  finishFeedback();
+  const std::vector<roo::byte> incremental = raster_;
+  app_.root().invalidateDescending();
+  frameAfter(0);
+  expectSingleWrites();
+  EXPECT_EQ(incremental, raster_);
+
+  TextField& input = *panel().input();
+  touchWidget(input, true, input.width() / 2, input.height() / 2);
+  touchWidget(input, false, input.width() / 2, input.height() / 2);
+  frameAfter(0);
+  expectSingleWrites();
+  ASSERT_TRUE(input.isEdited());
+  Widget& keyboard = app_.keyboard().getContents();
+  ASSERT_TRUE(keyboard.isVisible());
+  XDim left;
+  YDim keyboard_top;
+  keyboard.getAbsoluteOffset(left, keyboard_top);
+  EXPECT_LT(panel().parent_bounds().yMax(), keyboard_top);
+  EXPECT_LT(panel().parent_bounds().yMin(), wrapped.yMin());
+  EXPECT_EQ(action_height, confirm.height());
+
+  input.setText("02/");
+  frameAfter(0);
+  expectSingleWrites();
+  ASSERT_TRUE(input.hasError());
+  EXPECT_GE(input.height(), input.getSuggestedMinimumDimensions().height());
+  EXPECT_LT(panel().parent_bounds().yMax(), keyboard_top);
+  input.setText("02/14/2024");
+  owner_.textFieldEditor().enter();
+  frameAfter(0);
+  expectSingleWrites();
+  EXPECT_EQ(wrapped, panel().parent_bounds());
+
+  tap_toggle();
+  EXPECT_EQ(internal::DatePickerMode::kDays, panel().mode());
+  EXPECT_EQ(calendar, panel().parent_bounds());
+}
+
 // Verifies the compact modal's input and actions remain usable while real
 // touches open the keyboard and replace a digit in the middle of the date.
 TEST_F(DatePickerPortrait, NumericInputOpensKeyboardAndEditsMiddleDigit) {
