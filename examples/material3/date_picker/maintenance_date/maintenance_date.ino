@@ -144,6 +144,8 @@ void setup() {
   form.add(date_field);
   // This compact display promotes the calendar to full-screen and shrinks its
   // cells to show the whole month. Swipe left or right to browse months.
+  // The calendar follows the finger and eases to rest on release. Paging
+  // preserves your draft until you select another day.
   // Call setShrinkToFit(false) on either picker to keep nominal cells. When
   // columns overflow, drag to the edge, then swipe again to change months.
   // On a larger display the docked calendar anchors to the field.

@@ -56,9 +56,7 @@ class DockedDatePickerTestSized : public testing::Test {
     ASSERT_EQ(session.month, internal::MonthStart(day));
     const int start =
         (7 + session.month.dayOfWeek() - session.firstWeekday()) % 7;
-    Widget* viewport = static_cast<Widget&>(panel()).focusChildAt(1);
-    auto& body =
-        *static_cast<internal::DatePickerBody*>(viewport->focusChildAt(0));
+    internal::DatePickerBody& body = panel().body();
     const Rect cell = body.cellBounds(start + day.day() - 1);
     body.onSingleTapUp(cell.xMin() + cell.width() / 2,
                        cell.yMin() + cell.height() / 2);

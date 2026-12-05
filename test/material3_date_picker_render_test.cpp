@@ -1,5 +1,8 @@
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -20,6 +23,16 @@ struct ApplicationWorkTestAccess {
   static void PollPointer(Application& app) {
     app.window_.touch_sensor_.pollOnce();
     app.window_.gesture_detector_.tick();
+  }
+};
+
+struct AnimationRegistryTestAccess {
+  static AnimationTag TagFor(AnimationRegistry& registry, Widget& owner) {
+    for (const auto& entry : registry.tracks_) {
+      if (entry.first.target == &owner) return entry.first.tag;
+    }
+    ADD_FAILURE() << "Calendar host has no active settle track";
+    return 0;
   }
 };
 }  // namespace roo_windows::test
@@ -63,7 +76,33 @@ class WriteCountingDevice final
         width_(width),
         writes_(width * height, 0) {}
 
-  void reset() { std::fill(writes_.begin(), writes_.end(), 0); }
+  void reset() {
+    std::fill(writes_.begin(), writes_.end(), 0);
+    paint_pixels_ = 0;
+    copied_pixels_ = 0;
+  }
+
+  void setBlitEnabled(bool enabled) { blit_enabled_ = enabled; }
+
+  const Capabilities& getCapabilities() const override {
+    static const Capabilities kWithoutBlit(/*supports_blending=*/true,
+                                           /*supports_blit_copy=*/false);
+    return blit_enabled_ ? OffscreenDevice::getCapabilities() : kWithoutBlit;
+  }
+
+  void blitCopy(int16_t src_x0, int16_t src_y0, int16_t src_x1, int16_t src_y1,
+                int16_t dst_x0, int16_t dst_y0) override {
+    const int width = src_x1 - src_x0 + 1;
+    const int height = src_y1 - src_y0 + 1;
+    copied_pixels_ += width * height;
+    for (int y = dst_y0; y < dst_y0 + height; ++y) {
+      for (int x = dst_x0; x < dst_x0 + width; ++x) ++writes_[y * width_ + x];
+    }
+    OffscreenDevice::blitCopy(src_x0, src_y0, src_x1, src_y1, dst_x0, dst_y0);
+  }
+
+  uint32_t paintPixels() const { return paint_pixels_; }
+  uint32_t copiedPixels() const { return copied_pixels_; }
 
   void setAddress(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1,
                   roo_display::BlendingMode mode) override {
@@ -120,6 +159,7 @@ class WriteCountingDevice final
 
  private:
   void countPixels(uint32_t count) {
+    paint_pixels_ += count;
     while (count-- != 0) {
       if (x_ < width_ && y_ < static_cast<int>(writes_.size() / width_)) {
         ++writes_[y_ * width_ + x_];
@@ -133,8 +173,11 @@ class WriteCountingDevice final
 
   int width_;
   std::vector<uint16_t> writes_;
+  uint32_t paint_pixels_ = 0;
+  uint32_t copied_pixels_ = 0;
   int x_ = 0;
   int y_ = 0;
+  bool blit_enabled_ = true;
   int left_ = 0;
   int right_ = 0;
 };
@@ -176,18 +219,15 @@ class DatePickerRenderSized : public testing::Test {
         static_cast<Widget&>(panel()).focusChildAt(0));
   }
 
-  internal::DatePickerBody& body() {
-    Widget* viewport = static_cast<Widget&>(panel()).focusChildAt(1);
-    return *static_cast<internal::DatePickerBody*>(viewport->focusChildAt(0));
-  }
+  internal::DatePickerBody& body() { return panel().body(); }
 
-  SimpleScrollablePanel& viewport() {
-    return *static_cast<SimpleScrollablePanel*>(body().parent());
-  }
+  SimpleScrollablePanel& viewport() { return panel().viewport(); }
+
+  Widget& bodyHost() { return *static_cast<Widget&>(panel()).focusChildAt(1); }
 
   /// Dispatches a touch sample using coordinates relative to the viewport.
   void touchCalendar(bool down, int x, int y) {
-    touchWidget(viewport(), down, x, y);
+    touchWidget(bodyHost(), down, x, y);
   }
 
   /// Dispatches a touch sample relative to the given widget.
@@ -412,6 +452,169 @@ TEST_F(DatePickerPortrait, InterruptedDayTapDoesNotSelectDuringSwipe) {
   EXPECT_EQ(3, panel().session().draft.month());
 }
 
+// Verifies the same drag and settle render identically on both devices, and
+// records traffic and refresh time for a complete month transition.
+TEST_F(DatePickerPortrait, MonthSwipeBlitAndFallbackMatch) {
+  struct SwipeStats {
+    uint32_t paint_pixels = 0;
+    uint32_t copied_pixels = 0;
+    int64_t refresh_us = 0;
+  };
+  std::vector<std::vector<roo::byte>> fallback_frames;
+  std::array<SwipeStats, 2> stats;
+  const CivilDay february = CivilDay::FromYmd(2024, 2, 1);
+  for (int pass = 0; pass < 2; ++pass) {
+    SCOPED_TRACE(pass);
+    device_.setBlitEnabled(pass == 1);
+    picker_.setDisplayedMonth(february);
+    open();
+    int frame = 0;
+    auto capture = [&] {
+      SCOPED_TRACE(frame);
+      device_.reset();
+      const auto begin = std::chrono::steady_clock::now();
+      app_.refresh();
+      stats[pass].refresh_us +=
+          std::chrono::duration_cast<std::chrono::microseconds>(
+              std::chrono::steady_clock::now() - begin)
+              .count();
+      stats[pass].paint_pixels += device_.paintPixels();
+      stats[pass].copied_pixels += device_.copiedPixels();
+      expectSingleWrites();
+      if (pass == 0) {
+        fallback_frames.push_back(raster_);
+      } else {
+        ASSERT_TRUE(raster_ == fallback_frames[frame]);
+      }
+      ++frame;
+    };
+
+    const int x = viewport().width() * 3 / 4;
+    const int y = viewport().height() / 2;
+    touchCalendar(true, x, y);
+    for (int delta : {25, 50, 80}) {
+      touchCalendar(true, x - delta, y);
+      capture();
+    }
+
+    touchCalendar(false, x - 80, y);
+    Widget& calendar = bodyHost();
+    AnimationRegistry& registry = app_.context().animations();
+    const AnimationTag tag =
+        test::AnimationRegistryTestAccess::TagFor(registry, calendar);
+    ASSERT_EQ(AnimationStatus::kOk, registry.pause(calendar, tag));
+    for (int elapsed : {35, 65, 100, 140}) {
+      ASSERT_EQ(AnimationStatus::kOk,
+                registry.seek(calendar, tag, roo_time::Millis(elapsed)));
+      capture();
+    }
+    ASSERT_EQ(AnimationStatus::kOk, registry.finish(calendar, tag));
+    capture();
+    EXPECT_EQ(CivilDay::FromYmd(2024, 3, 1), picker_.displayedMonth());
+    picker_.dismiss();
+    ASSERT_FALSE(picker_.isOpen());
+  }
+  EXPECT_EQ(0u, stats[0].copied_pixels);
+  EXPECT_GT(stats[1].copied_pixels, 0u);
+  EXPECT_LT(stats[1].paint_pixels, stats[0].paint_pixels);
+  for (int pass = 0; pass < 2; ++pass) {
+    const std::string prefix = pass == 0 ? "fallback_" : "blit_";
+    RecordProperty(prefix + "paint_pixels",
+                   std::to_string(stats[pass].paint_pixels));
+    RecordProperty(prefix + "copied_pixels",
+                   std::to_string(stats[pass].copied_pixels));
+    RecordProperty(prefix + "refresh_us",
+                   std::to_string(stats[pass].refresh_us));
+  }
+}
+
+// Verifies taking over a settle preserves its last visual offset. Only the
+// settled grid participates in focus, and focus follows a successful page.
+TEST_F(DatePickerPortrait, DragInterruptsSettleAndTransfersGridFocus) {
+  open();
+  Widget* outgoing = &body();
+  EXPECT_EQ(outgoing, owner_.focus().focused());
+  Widget* incoming =
+      bodyHost().focusChildAt(2)->focusChildAt(0)->focusChildAt(0);
+  EXPECT_FALSE(incoming->isFocusable());
+  EXPECT_FALSE(incoming->supportsTap());
+  const CivilDay selected = panel().session().draft;
+  const int y = viewport().height() / 2;
+  touchCalendar(true, 155, y);
+  touchCalendar(true, 87, y);
+  touchCalendar(false, 87, y);
+  frameAfter(0);
+  frameAfter(55);
+  const Container* wrapper = viewport().parent();
+  const XDim before = wrapper->offsetLeft();
+  ASSERT_LT(before, -68);
+  ASSERT_GT(before, -viewport().width());
+
+  touchCalendar(true, 72, y);
+  touchCalendar(true, 107, y);
+  const XDim interrupted = wrapper->offsetLeft();
+  EXPECT_NEAR(before + 35, interrupted, 1);
+  frameAfter(240);
+  EXPECT_EQ(interrupted, wrapper->offsetLeft());
+  EXPECT_EQ(outgoing, owner_.focus().focused());
+  EXPECT_FALSE(outgoing->supportsTap());
+  touchCalendar(false, 107, y);
+  frameAfter(0);
+  frameAfter(200);
+  EXPECT_EQ(CivilDay::FromYmd(2024, 3, 1), picker_.displayedMonth());
+  EXPECT_EQ(incoming, owner_.focus().focused());
+  EXPECT_EQ(incoming, &body());
+  EXPECT_TRUE(incoming->supportsTap());
+  EXPECT_FALSE(outgoing->isFocusable());
+  EXPECT_EQ(selected, panel().session().draft);
+
+  // A swipe leaves focus on the header when the grid did not own it.
+  ASSERT_TRUE(header().requestFocus());
+  touchCalendar(true, 72, y);
+  touchCalendar(true, 142, y);
+  touchCalendar(false, 142, y);
+  frameAfter(0);
+  frameAfter(200);
+  EXPECT_EQ(CivilDay::FromYmd(2024, 2, 1), picker_.displayedMonth());
+  EXPECT_EQ(&header(), owner_.focus().focused());
+}
+
+// Verifies list and numeric modes park the page host, cancel an active stream,
+// and restore focus to the settled grid after a distant calendar jump.
+TEST_F(DatePickerPortrait, ModeChangesReuseCalendarAndRestoreFocus) {
+  open();
+  Widget* calendar = &bodyHost();
+  const CivilDay original_month = picker_.displayedMonth();
+  const int y = viewport().height() / 2;
+  touchCalendar(true, 160, y);
+  touchCalendar(true, 82, y);
+  ASSERT_TRUE(panel().isPaging());
+  panel().setMode(internal::DatePickerMode::kYears);
+  touchCalendar(false, 82, y);
+  frameAfter(240);
+  EXPECT_EQ(original_month, picker_.displayedMonth());
+  EXPECT_EQ(&body(), owner_.focus().focused());
+  EXPECT_NE(calendar, &bodyHost());
+  EXPECT_EQ(nullptr, calendar->parent());
+
+  panel().selectMonth(9999, 12);
+  frameAfter(0);
+  EXPECT_EQ(CivilDay::FromYmd(9999, 12, 1), picker_.displayedMonth());
+  EXPECT_EQ(calendar, &bodyHost());
+  EXPECT_EQ(&body(), owner_.focus().focused());
+  expectSingleWrites();
+
+  panel().setMode(internal::DatePickerMode::kInput);
+  frameAfter(0);
+  EXPECT_EQ(panel().input(), owner_.focus().focused());
+  EXPECT_EQ(nullptr, calendar->parent());
+  panel().setMode(internal::DatePickerMode::kDays);
+  frameAfter(0);
+  EXPECT_EQ(original_month, picker_.displayedMonth());
+  EXPECT_EQ(calendar, &bodyHost());
+  EXPECT_EQ(&body(), owner_.focus().focused());
+}
+
 // Verifies tapping OK during day-tap feedback confirms the released date.
 TEST_F(DatePickerRender, ConfirmUsesReleasedDayTap) {
   open();
@@ -446,9 +649,9 @@ TEST_F(DatePickerPortrait, ShortAndCanceledDragsDoNotPage) {
   touchCalendar(true, x - 20, y);
   touchCalendar(false, x - 20, y);
   frameAfter(0);
-  EXPECT_TRUE(body().isPaging());
+  EXPECT_TRUE(panel().isPaging());
   frameAfter(200);
-  EXPECT_FALSE(body().isPaging());
+  EXPECT_FALSE(panel().isPaging());
   EXPECT_EQ(month, picker_.displayedMonth());
   EXPECT_EQ(selected, panel().session().draft);
 
@@ -458,7 +661,7 @@ TEST_F(DatePickerPortrait, ShortAndCanceledDragsDoNotPage) {
   touchCalendar(false, x - 80, y);
   frameAfter(0);
   frameAfter(200);
-  EXPECT_FALSE(body().isPaging());
+  EXPECT_FALSE(panel().isPaging());
   EXPECT_EQ(month, picker_.displayedMonth());
   EXPECT_EQ(selected, panel().session().draft);
 }
@@ -475,7 +678,8 @@ TEST_F(DatePickerPortrait, OverflowingDaysPageOnlyOnOutwardEdgeSwipes) {
   const CivilDay selected = panel().session().draft;
   const int x = viewport().width() * 3 / 4;
   const int y = viewport().height() / 2;
-  viewport().scrollTo(0, 0);
+  constexpr YDim kScrollY = -36;
+  viewport().scrollTo(0, kScrollY);
 
   touchCalendar(true, x, y);
   touchCalendar(true, x - 60, y);
@@ -494,8 +698,9 @@ TEST_F(DatePickerPortrait, OverflowingDaysPageOnlyOnOutwardEdgeSwipes) {
   frameAfter(200);
   EXPECT_EQ(march, picker_.displayedMonth());
   EXPECT_EQ(selected, panel().session().draft);
+  EXPECT_EQ(0, viewport().getScrollPosition().x);
+  EXPECT_EQ(kScrollY, viewport().getScrollPosition().y);
 
-  viewport().scrollTo(0, 0);
   touchCalendar(true, x - 80, y);
   touchCalendar(true, x, y);
   touchCalendar(false, x, y);
@@ -503,6 +708,8 @@ TEST_F(DatePickerPortrait, OverflowingDaysPageOnlyOnOutwardEdgeSwipes) {
   frameAfter(200);
   EXPECT_EQ(february, picker_.displayedMonth());
   EXPECT_EQ(selected, panel().session().draft);
+  EXPECT_EQ(min_x, viewport().getScrollPosition().x);
+  EXPECT_EQ(kScrollY, viewport().getScrollPosition().y);
 }
 
 // Verifies that horizontal ownership leaves vertical scrolling available when

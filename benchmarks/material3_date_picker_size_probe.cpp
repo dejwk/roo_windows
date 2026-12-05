@@ -12,3 +12,9 @@ PROBE(roo_windows::material3::internal::DatePickerSession, date_picker_session);
 PROBE(roo_windows::material3::internal::DatePickerPanel, date_picker_panel);
 PROBE(roo_windows::material3::internal::DatePickerBody, date_picker_body);
 PROBE(roo_windows::material3::internal::DatePickerHeader, date_picker_header);
+PROBE(roo_windows::material3::internal::DatePickerViewport,
+      date_picker_viewport);
+PROBE(roo_windows::material3::internal::DatePickerCalendar,
+      date_picker_calendar);
+PROBE(roo_windows::HorizontalPageHost, horizontal_page_host);
+PROBE(roo_windows::BlitCacheContainer, blit_cache_container);

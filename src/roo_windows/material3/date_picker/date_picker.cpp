@@ -133,6 +133,7 @@ class PickerPreparation final
 
  private:
   bool createAndResolveBounds(Rect& bounds) override {
+    panel_.prepareCalendar();
     panel_.measure(WidthSpec::Exactly(bounds_.width()),
                    HeightSpec::Exactly(bounds_.height()));
     panel_.layout(Rect(0, 0, bounds_.width() - 1, bounds_.height() - 1));

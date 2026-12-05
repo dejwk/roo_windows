@@ -194,6 +194,18 @@ A day press provides feedback, and selection waits for a completed tap to
 settle. A new touch cancels any pending day tap. Vertical drags still scroll
 when there are more rows than fit.
 
+The [month pager design](material3_date_picker_page_host_design.md) uses three
+views for the selected month and its immediate neighbors. Each view holds a
+day grid and its scrollable viewport. When February settles on March, the
+February and March views keep their widgets and wrappers. The view that
+displayed January is rebound to April after it leaves the viewport.
+
+The incoming month starts at the edge facing the outgoing month. It carries
+the outgoing vertical scroll offset, clamped to its scroll range. When the
+grid owns focus, focus follows the settled month and preserves those scroll
+origins. A focused header or action keeps focus. Month and year lists reuse
+the original grid and viewport while the pager is detached.
+
 Tab traverses header, body and actions (or the input field). Within the header,
 Left/Right selects a control and Enter/Space activates it. In the body,
 arrows move the cursor, Home/End reach the first/last cell, PageUp/PageDown
@@ -242,24 +254,41 @@ state):
 | `DatePickerPanel` (included in session) | 408 |
 | Header (included in panel) | 32 |
 | Body, including paint snapshot (included in panel) | 44 |
+| Viewport (included in panel) | 168 |
+| Calendar host with two additional grid/viewport pairs | 592 |
+| Each of the three framebuffer blit wrappers | 72 |
 
-The November 2026 fitting and header changes add zero bytes to these objects
-with the current library dependencies. The fitting option shares packed flag
-storage, and header measurement uses existing alignment padding. Animated month
-paging adds 8 bytes to the active session, including alignment. The neighboring
-month is painted from the same grid without a second widget or pixel buffer.
-The shared animation registry holds one track during the settle.
+Input-only opening allocates the numeric editor on demand. The first entry
+to day mode allocates the calendar host and its wrappers, which the session
+retains through mode changes. The session, host and wrappers account for
+1,256 bytes on ESP32-C3 before the vector backing and allocator overhead.
+The host holds three borrowed page references across all 119,988 months and
+uses one shared animation track to settle. It copies from the existing
+framebuffer.
 
 Run `benchmarks/material3_date_picker_size_probe.sh COMPILER NM` with sibling
 Roo libraries, or set `ROO_LIBRARIES_ROOT`. This is a target-ABI object-size
 probe, not a firmware flash-size or peak-heap measurement.
 
-The resource regression asserts zero allocations for warmed model navigation
-and shared click admission/cancellation.
-Ten selection-update frames record 237 allocations through
-the existing `roo_display` glyph-stream renderer. As with Material 3 text fields,
-removing those upstream allocations is deferred; this implementation does not
-claim allocation-free paint.
+The resource regression found zero allocations during warmed navigation, mode
+switching, and shared click admission and cancellation. The emulator recorded
+3,408 bytes of additional live C++ allocations after opening the calendar
+and a peak of 3,976 bytes through an animated month change. This workload
+includes framework and rendering allocations. The ESP32-C3 probe measures
+object sizes independently.
+
+An eight-frame swipe trace on the 240 × 320 emulated display rendered the
+same framebuffer with both device capabilities. It counted paint and copy
+destinations together and found at most one write per pixel per frame.
+
+| Output path | Paint pixels | Copied pixels | Total refresh time in one emulator run |
+| --- | ---: | ---: | ---: |
+| Repaint | 218,368 | 0 | 7.16 ms |
+| Blit | 81,792 | 136,576 | 4.20 ms |
+
+Ten selection-update frames recorded 258 allocations through the existing
+`roo_display` glyph-stream renderer. Upstream glyph allocation remains a
+separate optimization.
 
 ## Validation and example
 

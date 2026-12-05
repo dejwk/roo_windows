@@ -1,6 +1,6 @@
 # Horizontal page hosting for Material 3 date pickers
 
-**Proposed for review** · 2026-12-05 · Baseline `fe64c45f`
+**Implemented** · Baseline `fe64c45f`
 
 ## Objective
 
@@ -10,25 +10,25 @@ enable framebuffer blits during drag and release.
 ## Motivation
 
 A person swiping across the calendar sees the old and new months move together,
-then ease to a resting position. The date picker implements that movement and
-painting itself. Tabs already use a shared host for the same motion. On
-supported displays, framebuffer copies preserve eligible pixels as a page moves.
-Using the host gives both components one implementation of the transition.
+then ease to a resting position. At the baseline the date picker implemented
+that movement and painting itself. Sharing the host with tabs gives both
+components one implementation of the transition and reuses eligible pixels
+on displays with framebuffer copy support.
 
 ## Background
 
-The date picker has one scrollable calendar body. It paints translated slices
-of the current and adjacent months during a swipe. Its session owns the
+At the baseline the date picker painted translated slices of two months with
+one scrollable calendar body. Its session owns the
 **displayed month** and the **draft**, the date awaiting confirmation. A swipe
 changes the displayed month. A day tap changes the draft and, in an anchored
-picker, accepts it. [Date picker design](../implemented/material3_date_pickers_design.md) ·
-[Current moving-grid implementation](../../../src/roo_windows/material3/date_picker/date_picker_panel.cpp#L623)
+picker, accepts it. [Date picker design](material3_date_pickers_design.md) ·
+[Date picker source](../../../src/roo_windows/material3/date_picker/date_picker_panel.cpp)
 
 `HorizontalPageHost` keeps the settled page and its neighbors attached. It moves
 viewport-sized `BlitCacheContainer` wrappers, which use certified pixels in the
-display framebuffer as copy sources. The host currently keeps one backing entry
-per registered page and claims horizontal drags before child arbitration.
-[Horizontal page host design](../implemented/horizontal_page_host_design.md) ·
+display framebuffer as copy sources. Tabs register one widget per page and
+use the host's default horizontal drag policy.
+[Horizontal page host design](horizontal_page_host_design.md) ·
 [Blit wrapper](../../../src/roo_windows/containers/blit_cache_container.h#L9)
 
 ## Requirements
@@ -85,7 +85,7 @@ draft date, and each grid reads it when rendering its assigned month.
 
 At January of year 1 and December of year 9999, the spare view stays detached.
 A programmatic jump snaps to the destination and binds only the months
-needed there. [Recycled page contract](../implemented/horizontal_page_host_design.md#recycled-page-windows)
+needed there. [Recycled page contract](horizontal_page_host_design.md#recycled-page-windows)
 
 The picker initially has its existing body and viewport. It creates the calendar
 host and two additional pairs on first entry to the day calendar. The host
@@ -143,26 +143,16 @@ moves across the viewport. Content, theme, and geometry changes still
 invalidate the pixels they affect. In particular, rebinding a recycled wrapper
 invalidates the pixels from its previous month. The clipper certifies copy
 sources and destinations and handles repaint on the fallback path.
-[Host paint and invalidation model](../implemented/horizontal_page_host_design.md#paint-and-invalidation-model)
+[Host paint and invalidation model](horizontal_page_host_design.md#paint-and-invalidation-model)
 
 ### Resource cost
 
-The ESP32-C3 measurements at the baseline are 448 bytes for the active picker
-session, 148 for the page host, 72 per blit wrapper, and 212 for one current
-body/viewport pair. The estimated budget is roughly **1.2 KiB of active object storage**
-using one existing pair, two extra pairs, the host, and three wrappers. This
-estimate precedes the adapter fields, vector backing, allocator overhead, and
-savings from deleted paging state. The recycled mode adds one count to the host
-and holds three page references regardless of civil year. Closed presenters
-keep their current object sizes. Motion retains one shared animation track and
-copies from the existing framebuffer. [Picker ABI measurements](../implemented/material3_date_pickers_design.md#rendering-and-resources)
+On ESP32-C3, the active session, calendar host with two additional views, and
+three wrappers total 1,256 object bytes. That total excludes vector backing
+and allocator overhead. The emulator trace and heap measurement are recorded
+in the [date picker resource results](material3_date_pickers_design.md#rendering-and-resources).
 
-For a 208 × 128 px viewport moving 8 px in one frame, the ideal repaint fringe
-is 1,024 pixels out of 26,624. Clipping, dirty foreground, and copy restrictions
-can enlarge the repainted region. Measure submitted paints and copy coverage on
-both rendering paths before judging the performance gain.
-
-## Proposed API
+## Host API
 
 These protected hooks extend the existing host for subclasses. Ordinary callers
 continue to use `addPage()`, `clearPages()`, and `setCurrentIndex()`.

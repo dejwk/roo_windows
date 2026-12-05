@@ -1,5 +1,6 @@
 #pragma once
 
+#include "roo_windows/containers/horizontal_page_host.h"
 #include "roo_windows/containers/scrollable_panel.h"
 #include "roo_windows/core/transient_surface_host.h"
 #include "roo_windows/core/widget.h"
@@ -98,8 +99,8 @@ class DatePickerBody final : public SurfaceWidget {
   /// Borrows the panel for arithmetic cell content and selection.
   DatePickerBody(ApplicationContext& context, DatePickerPanel& panel);
 
-  /// Reports whether this node participates in keyboard focus.
-  bool isFocusable() const override { return true; }
+  /// Admits keyboard focus for the active grid or list.
+  bool isFocusable() const override;
 
   /// Keeps interaction feedback within the owner-painted controls.
   OverlayType getOverlayType() const override { return OVERLAY_CUSTOM; }
@@ -119,8 +120,8 @@ class DatePickerBody final : public SurfaceWidget {
   /// Delivers the active control through the shared click settlement policy.
   void onClicked() override;
 
-  /// Accepts tap gestures for arithmetic hit testing.
-  bool supportsTap() const override { return !isPaging(); }
+  /// Accepts taps on the active body while month paging is at rest.
+  bool supportsTap() const override;
 
   /// Activates the control at the widget-local touch position.
   void onSingleTapUp(XDim x, YDim y) override;
@@ -131,32 +132,14 @@ class DatePickerBody final : public SurfaceWidget {
   /// Stops residual scroll motion at a day-grid edge before drag arbitration.
   void onDown(XDim x, YDim y) override;
 
-  /// Offers horizontal month paging only in the day grid.
-  DragAxis dragAxis() const override;
-
-  /// Claims an outward drag at the corresponding horizontal edge.
-  DragClaim onDragClaim(XDim x, YDim y, XDim total_dx, YDim total_dy) override;
-
-  /// Cancels pending press feedback when a swipe takes ownership.
-  void onDragStart(XDim x, YDim y) override;
-
-  /// Moves the visible months with the finger.
-  void onDrag(XDim x, YDim y, XDim dx, YDim dy) override;
-
-  /// Starts settling to the adjacent or current month.
-  void onDragFinished(XDim x, YDim y) override;
-
-  /// Cancels pending tap feedback and settles an interrupted drag back.
+  /// Cancels pending tap feedback.
   void onCancel() override;
 
-  /// Reports whether the month grids are displaced from their resting position.
-  bool isPaging() const { return page_offset_ != 0; }
+  /// Binds this grid to the month it displays until the host reuses it.
+  void bindMonth(roo_time::CivilDay month);
 
-  /// Paints the two visible month slices in the viewport's coordinate space.
-  void paintPaging(PaintContext& ctx) const;
-
-  /// Restores the stationary view before an explicit mode or month change.
-  void cancelPaging();
+  /// Returns the month represented by the grid.
+  roo_time::CivilDay month() const;
 
   /// Applies a released day tap before an explicit confirmation action.
   void applyPendingDayTap();
@@ -184,32 +167,10 @@ class DatePickerBody final : public SurfaceWidget {
 
  protected:
   Dimensions onMeasure(WidthSpec width, HeightSpec height) override;
-  void onAnimationFrame(AnimationTag tag,
-                        const AnimationSample& sample) override;
-  void onAnimationFinished(AnimationTag tag,
-                           AnimationFinishReason reason) override;
 
  private:
-  static constexpr AnimationTag kMonthSettle = 0;
-
-  /// Reuses day-grid drawing for stationary and moving months.
-  void paintGrid(PaintContext& ctx, roo_time::CivilDay month,
-                 bool preview) const;
-
-  /// Invalidates the viewport when the visible page offset changes.
-  void setPageOffset(XDim offset);
-
-  /// Starts a settle leg and remembers which month it will reveal.
-  void settlePage(int month_delta);
-
-  /// Restores stationary painting and commits a settled month if needed.
-  void finishPageSettle();
-
   /// Identifies a day tap delivered by the touch dispatcher.
   bool isDayTouch() const;
-
-  /// Tests whether a horizontal drag points past the current scroll edge.
-  bool canPageHorizontally(int dx) const;
 
   /// Erases a departing selection transition before its retained state is
   /// reset.
@@ -230,42 +191,96 @@ class DatePickerBody final : public SurfaceWidget {
   /// Applies an enabled day or changes the month/year body selection.
   void activate(int index);
   DatePickerPanel& panel_;
+  roo_time::CivilDay month_;
   int16_t cursor_ = 0;
-  XDim page_offset_ = 0;
-  XDim drag_start_offset_ = 0;
-  int8_t settle_month_delta_ = 0;
   int8_t pressed_cell_ = -1;
   // A completed paint snapshot collapses repeated edits without a cell bitmap.
   mutable roo_time::CivilDay painted_draft_;
   mutable int16_t painted_cursor_ = -1;
   mutable bool painted_focused_ : 1;
   bool abbreviated_months_ : 1;
-  bool page_dragging_ : 1;
   // -2 means no selection transition; -1 means previously unselected.
   int8_t transition_from_ = -2;
 };
 
-/// Scrollable content leaves surface fill to the panel.
+/// Scrolls one grid or list and resolves exposed pixels to the picker surface.
 class DatePickerViewport final : public SimpleScrollablePanel {
  public:
-  /// Owns scrolling geometry while the enclosing panel paints its background.
-  DatePickerViewport(ApplicationContext& context, Widget& body)
+  /// Borrows an owner-painted grid or list.
+  DatePickerViewport(ApplicationContext& context, DatePickerBody& body)
       : SimpleScrollablePanel(context, WidgetRef(body), Direction::kBoth) {}
 
-  /// Resolves the enclosing picker surface color.
-  Color background() const override { return roo_display::color::Transparent; }
+  /// Returns the arithmetic body displayed by this viewport.
+  DatePickerBody& body() { return static_cast<DatePickerBody&>(*contents()); }
+  const DatePickerBody& body() const {
+    return static_cast<const DatePickerBody&>(*contents());
+  }
 
-  /// Leaves background coverage to the enclosing picker surface.
-  bool fullyCoversBoundsWithOpaqueColors() const override { return false; }
+  /// The picker reveals individual cursor cells without moving the entire
+  /// grid when focus transfers to an incoming month.
+  bool revealFocusedDescendant(Widget& descendant) override;
 
-  /// Leaves viewport background painting to the enclosing panel.
-  void paint(PaintContext&) const override {}
+  /// Gives the horizontal origin at the edge facing the given page direction.
+  XDim horizontalEdge(int direction) const;
+
+  /// Reports whether a fresh gesture in that direction is at the scroll edge.
+  bool atHorizontalEdge(int direction) const;
+};
+
+/// Hosts three reusable month views for one active calendar session.
+class DatePickerCalendar final : public HorizontalPageHost {
+ public:
+  /// Borrows the panel's original viewport and owns two more grid/viewport
+  /// pairs.
+  DatePickerCalendar(ApplicationContext& context, DatePickerPanel& panel,
+                     DatePickerViewport& original);
+
+  /// Releases the host's borrows before the additional views are destroyed.
+  ~DatePickerCalendar() override;
+
+  /// Configures the page window around @p month.
+  void bind(roo_time::CivilDay month);
+
+  /// Shows @p month immediately as part of explicit calendar navigation.
+  void jumpTo(roo_time::CivilDay month);
+
+  /// Returns the viewport for the current settled month.
+  DatePickerViewport& settledViewport();
+  const DatePickerViewport& settledViewport() const;
+
+  /// Refreshes the focus cursor and selection damage of each bound grid.
+  void updateSelection();
+
+  using HorizontalPageHost::isPageInMotion;
+  using HorizontalPageHost::resetToSettledPage;
 
  protected:
-  /// Paints the moving months in place of the stationary child during paging.
-  void paintChildren(PaintContext& ctx) override;
+  Dimensions onMeasure(WidthSpec width, HeightSpec height) override;
+  void onBindRecycledPage(Widget& page, int logical_index) override;
+  bool canStartPageDrag(int direction) const override;
+  int releasePageDelta(float offset_in_pages, XDim velocity_x) const override;
+  void onDragStart(XDim x, YDim y) override;
+  void onSettledIndexChanged(int old_index, int new_index) override;
 
-  Rect getDirectPaintExclusionBounds() const override { return Rect(); }
+ private:
+  struct Page {
+    Page(ApplicationContext& context, DatePickerPanel& panel)
+        : body(context, panel), viewport(context, body) {}
+
+    DatePickerBody body;
+    DatePickerViewport viewport;
+  };
+
+  /// Converts a bound month index to child order within the current window.
+  int childPosition(int index) const;
+
+  DatePickerViewport& viewportAt(int position);
+  const DatePickerViewport& viewportAt(int position) const;
+
+  DatePickerPanel& panel_;
+  DatePickerViewport& original_;
+  Page second_;
+  Page third_;
 };
 
 /// Surface with pinned chrome and one scrollable, owner-painted body.
@@ -329,7 +344,21 @@ class DatePickerPanel final : public Material3Container {
   void selectMonth(int year, int month);
 
   /// Moves the displayed month while retaining the draft.
-  void shiftDisplayedMonth(int delta, bool reveal_cursor);
+  void shiftDisplayedMonth(int delta);
+
+  /// Lazily attaches the month pager before the calendar's first layout.
+  void prepareCalendar();
+
+  /// Returns the viewport and body used by the current mode.
+  DatePickerViewport& viewport();
+  DatePickerBody& body() { return viewport().body(); }
+
+  /// Reports whether a calendar drag or settle is under way.
+  bool isPaging() const;
+
+  /// Cancels paging and touch feedback before explicit keyboard or mode
+  /// changes.
+  void resetPageMotion();
 
   /// Parses numeric input and updates validation plus confirmation eligibility.
   void inputChanged();
@@ -360,6 +389,13 @@ class DatePickerPanel final : public Material3Container {
   void onLayout(bool changed, const Rect& rect) override;
 
  private:
+  friend class DatePickerCalendar;
+
+  DatePickerCalendar* activeCalendar() const;
+  Widget& bodyHost();
+  void parkCalendar();
+  void displayMonth(roo_time::CivilDay month);
+
   /// Fixed Cancel or OK action borrowing the active panel.
   class Action final : public Button {
    public:
@@ -407,6 +443,7 @@ class DatePickerPanel final : public Material3Container {
   Action cancel_;
   Action confirm_;
   std::unique_ptr<Input> input_;
+  std::unique_ptr<DatePickerCalendar> calendar_;
   DatePickerMode mode_ = DatePickerMode::kDays;
   int16_t first_year_ = 1;
   bool full_screen_ : 1;

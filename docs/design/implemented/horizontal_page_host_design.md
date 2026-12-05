@@ -92,7 +92,7 @@ measurement uses the current window.
 
 Call `clearPages()` before changing the configuration or returning to
 `addPage()`. See the [API declaration](../../../src/roo_windows/containers/horizontal_page_host.h)
-and [date picker integration design](../proposed/material3_date_picker_page_host_design.md).
+and [date picker integration design](material3_date_picker_page_host_design.md).
 
 ## Background
 

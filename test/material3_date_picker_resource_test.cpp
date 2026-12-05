@@ -9,21 +9,54 @@
 namespace {
 bool tracking = false;
 size_t allocations = 0;
+bool measuring_heap = false;
+size_t active_bytes = 0;
+size_t peak_bytes = 0;
+
+struct LiveAllocation {
+  void* pointer = nullptr;
+  size_t size = 0;
+};
+
+LiveAllocation live_allocations[512];
+
+void* Allocate(size_t size) {
+  void* pointer = std::malloc(size == 0 ? 1 : size);
+  if (tracking) ++allocations;
+  if (!measuring_heap || pointer == nullptr) return pointer;
+  for (LiveAllocation& allocation : live_allocations) {
+    if (allocation.pointer != nullptr) continue;
+    allocation = {pointer, size};
+    active_bytes += size;
+    if (active_bytes > peak_bytes) peak_bytes = active_bytes;
+    return pointer;
+  }
+  std::abort();
+}
+
 // GCC can mistake these matched malloc/free overrides for an allocation
 // mismatch after inlining a delete into GoogleTest.
-[[gnu::noinline]] void FreeAllocation(void* ptr) noexcept { std::free(ptr); }
+[[gnu::noinline]] void FreeAllocation(void* ptr) noexcept {
+  if (measuring_heap && ptr != nullptr) {
+    for (LiveAllocation& allocation : live_allocations) {
+      if (allocation.pointer != ptr) continue;
+      active_bytes -= allocation.size;
+      allocation = {};
+      break;
+    }
+  }
+  std::free(ptr);
+}
 }  // namespace
 
 void* operator new(size_t size) {
-  if (tracking) ++allocations;
-  if (void* p = std::malloc(size ? size : 1)) return p;
+  if (void* p = Allocate(size); p != nullptr) return p;
   std::abort();
 }
 void* operator new[](size_t size) { return ::operator new(size); }
 // Keep nothrow allocations on the same malloc/free path under ASan.
 void* operator new(size_t size, const std::nothrow_t&) noexcept {
-  if (tracking) ++allocations;
-  return std::malloc(size ? size : 1);
+  return Allocate(size);
 }
 void* operator new[](size_t size, const std::nothrow_t& tag) noexcept {
   return ::operator new(size, tag);
@@ -43,6 +76,48 @@ namespace roo_windows::material3 {
 namespace {
 class DatePickerResource
     : public test_support::RooWindowsRenderTestSized<400, 576> {};
+
+// Measures incremental live heap from opening the calendar through an
+// animated month change, including the framework and renderer allocations
+// reached by this workload.
+TEST_F(DatePickerResource, ActiveCalendarHeapPeak) {
+  Panel content(context());
+  Task& task = app_.addTaskFullScreen(content);
+  ModalDatePicker picker(context());
+  picker.setValue(roo_time::CivilDay::FromYmd(2024, 2, 29));
+  refresh();
+
+  for (LiveAllocation& allocation : live_allocations) allocation = {};
+  active_bytes = 0;
+  peak_bytes = 0;
+  measuring_heap = true;
+  const PresentationStartResult opened = picker.open(task);
+  size_t at_rest = 0;
+  if (opened == PresentationStartResult::kStarted) {
+    refresh();
+    at_rest = active_bytes;
+    auto& host = *static_cast<HorizontalPageHost*>(
+        task.focus().scopeRoot()->focusChildAt(1));
+    host.setCurrentIndex(host.currentIndex() + 1);
+    refresh();
+    delay(65);
+    refresh();
+    delay(130);
+    refresh();
+    picker.dismiss();
+    refresh();
+  }
+  measuring_heap = false;
+
+  ASSERT_EQ(PresentationStartResult::kStarted, opened);
+  EXPECT_GE(at_rest, sizeof(internal::DatePickerSession) +
+                         sizeof(internal::DatePickerCalendar) +
+                         3 * sizeof(BlitCacheContainer));
+  RecordProperty("calendar_retained_bytes", std::to_string(at_rest));
+  RecordProperty("calendar_peak_bytes", std::to_string(peak_bytes));
+  RecordProperty("after_close_retained_bytes", std::to_string(active_bytes));
+  task.navigation().clear();
+}
 
 // Verifies calendar navigation and draft changes have no warmed allocation
 // cost; records the upstream glyph-stream allocation cost separately from
@@ -64,6 +139,8 @@ TEST_F(DatePickerResource, NavigationDoesNotAllocate) {
       panel.activateHeader(i % 2 ? 0 : 3);
       panel.selectDate(roo_time::CivilDay::FromYmd(2024, 2, i % 28 + 1));
     }
+    panel.setMode(internal::DatePickerMode::kMonths);
+    panel.setMode(internal::DatePickerMode::kDays);
     tracking = false;
   }
   EXPECT_EQ(0u, allocations);
