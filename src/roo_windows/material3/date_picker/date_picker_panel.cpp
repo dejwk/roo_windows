@@ -1303,7 +1303,9 @@ void DatePickerPanel::activateHeader(int control) {
     setMode(mode_ == DatePickerMode::kInput ? DatePickerMode::kDays
                                             : DatePickerMode::kInput);
   } else if (control == 1 || control == 2) {
-    setMode(control == 1 ? DatePickerMode::kMonths : DatePickerMode::kYears);
+    const DatePickerMode list =
+        control == 1 ? DatePickerMode::kMonths : DatePickerMode::kYears;
+    setMode(mode_ == list ? DatePickerMode::kDays : list);
   } else if (mode_ == DatePickerMode::kYears) {
     first_year_ =
         std::max(1, std::min(9961, first_year_ + (control == 0 ? -120 : 120)));

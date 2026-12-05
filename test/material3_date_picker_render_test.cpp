@@ -658,6 +658,44 @@ TEST_F(DatePickerPortrait, DragInterruptsSettleAndTransfersGridFocus) {
   EXPECT_EQ(&header(), owner_.focus().focused());
 }
 
+// Verifies tapping an open month or year selector returns to the day grid
+// with the same displayed month and draft.
+TEST_F(DatePickerPortrait, HeaderSelectorsToggleBackToDayGrid) {
+  open();
+  Widget* calendar = &bodyHost();
+  const CivilDay month = picker_.displayedMonth();
+  const CivilDay draft = panel().session().draft;
+  auto tap_header = [&](int control) {
+    const Rect bounds = header().controlBounds(control);
+    const XDim x = bounds.xMin() + bounds.width() / 2;
+    const YDim y = bounds.yMin() + bounds.height() / 2;
+    touchWidget(header(), true, x, y);
+    touchWidget(header(), false, x, y);
+    frameAfter(0);
+    expectSingleWrites();
+  };
+
+  tap_header(1);
+  EXPECT_EQ(internal::DatePickerMode::kMonths, panel().mode());
+  tap_header(1);
+  EXPECT_EQ(internal::DatePickerMode::kDays, panel().mode());
+  EXPECT_EQ(calendar, &bodyHost());
+  EXPECT_EQ(&body(), owner_.focus().focused());
+
+  tap_header(2);
+  EXPECT_EQ(internal::DatePickerMode::kYears, panel().mode());
+  tap_header(1);
+  EXPECT_EQ(internal::DatePickerMode::kMonths, panel().mode());
+  tap_header(2);
+  EXPECT_EQ(internal::DatePickerMode::kYears, panel().mode());
+  tap_header(2);
+  EXPECT_EQ(internal::DatePickerMode::kDays, panel().mode());
+  EXPECT_EQ(calendar, &bodyHost());
+  EXPECT_EQ(&body(), owner_.focus().focused());
+  EXPECT_EQ(month, picker_.displayedMonth());
+  EXPECT_EQ(draft, panel().session().draft);
+}
+
 // Verifies list and numeric modes park the page host, cancel an active stream,
 // and restore focus to the settled grid after a distant calendar jump.
 TEST_F(DatePickerPortrait, ModeChangesReuseCalendarAndRestoreFocus) {

@@ -182,6 +182,9 @@ month dates. Month selection uses 12 cells. Year selection uses pages of up to
 coordinates for the library's 16-bit geometry instead of allocating or laying
 out thousands of year rows.
 
+Activating the month or year header opens its list. Activating the same
+header again returns to the day grid and preserves the draft.
+
 Dragging horizontally pans while there are more columns in that direction.
 The viewport keeps ownership through release, even if the drag reaches an
 edge. At the right edge, a new left swipe pages to the next month. At the
