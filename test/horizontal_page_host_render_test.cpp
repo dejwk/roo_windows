@@ -6,6 +6,7 @@
 #include "gtest/gtest.h"
 #include "roo_windows/containers/blit_cache_container.h"
 #include "roo_windows/containers/horizontal_page_host.h"
+#include "roo_windows/containers/scrollable_panel.h"
 #include "roo_windows/core/destination.h"
 #include "roo_windows/core/panel.h"
 #include "roo_windows_render_test_support.h"
@@ -13,6 +14,15 @@
 using namespace roo_display;
 using namespace roo_windows;
 using namespace roo_windows::test_support;
+
+namespace roo_windows::test {
+struct ApplicationWorkTestAccess {
+  static void PollPointer(Application& app) {
+    app.window_.touch_sensor_.pollOnce();
+    app.window_.gesture_detector_.tick();
+  }
+};
+}  // namespace roo_windows::test
 
 namespace roo_windows {
 namespace {
@@ -22,13 +32,24 @@ class TestHorizontalPageHost : public HorizontalPageHost {
   explicit TestHorizontalPageHost(ApplicationContext& context)
       : HorizontalPageHost(context) {}
 
+  using HorizontalPageHost::isPageInMotion;
   using HorizontalPageHost::onDrag;
+  using HorizontalPageHost::onDragFinished;
   using HorizontalPageHost::onDragStart;
   using HorizontalPageHost::onFling;
+  using HorizontalPageHost::resetToSettledPage;
 
   int settledChangeCount() const { return settled_change_count_; }
 
+  AnimationTag settleTag() const { return settle_tag_; }
+
  protected:
+  void onAnimationFrame(AnimationTag tag,
+                        const AnimationSample& sample) override {
+    settle_tag_ = tag;
+    HorizontalPageHost::onAnimationFrame(tag, sample);
+  }
+
   void onSettledIndexChanged(int old_index, int new_index) override {
     (void)old_index;
     (void)new_index;
@@ -36,6 +57,7 @@ class TestHorizontalPageHost : public HorizontalPageHost {
   }
 
  private:
+  AnimationTag settle_tag_ = 0;
   int settled_change_count_ = 0;
 };
 
@@ -76,14 +98,23 @@ Rect SlotBoundsForPage(const Widget& page) {
 class CountingOffscreenDevice : public OffscreenDevice<Argb4444> {
  public:
   CountingOffscreenDevice(int16_t width, int16_t height, roo::byte* data,
-                          const Argb4444& color_mode)
-      : OffscreenDevice<Argb4444>(width, height, data, color_mode) {}
+                          const Argb4444& color_mode, bool supports_blit = true)
+      : OffscreenDevice<Argb4444>(width, height, data, color_mode),
+        supports_blit_(supports_blit) {}
+
+  const Capabilities& getCapabilities() const override {
+    static const Capabilities kWithoutBlit(/*supports_blending=*/true,
+                                           /*supports_blit_copy=*/false);
+    return supports_blit_ ? OffscreenDevice<Argb4444>::getCapabilities()
+                          : kWithoutBlit;
+  }
 
   void resetCounters() {
     blit_calls_ = 0;
     output_pixels_ = 0;
     address_windows_ = 0;
     output_writes_.fill(0);
+    blit_writes_.fill(0);
     last_blit_source_ = Box(0, 0, -1, -1);
     last_blit_destination_ = Box(0, 0, -1, -1);
   }
@@ -95,6 +126,9 @@ class CountingOffscreenDevice : public OffscreenDevice<Argb4444> {
   const Box& lastBlitDestination() const { return last_blit_destination_; }
   uint16_t outputWritesAt(int16_t x, int16_t y) const {
     return output_writes_[y * 120 + x];
+  }
+  uint16_t totalWritesAt(int16_t x, int16_t y) const {
+    return outputWritesAt(x, y) + blit_writes_[y * 120 + x];
   }
 
   void setAddress(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1,
@@ -156,6 +190,11 @@ class CountingOffscreenDevice : public OffscreenDevice<Argb4444> {
     last_blit_source_ = Box(src_x0, src_y0, src_x1, src_y1);
     last_blit_destination_ =
         Box(dst_x0, dst_y0, dst_x0 + src_x1 - src_x0, dst_y0 + src_y1 - src_y0);
+    for (int y = dst_y0; y <= last_blit_destination_.yMax(); ++y) {
+      for (int x = dst_x0; x <= last_blit_destination_.xMax(); ++x) {
+        ++blit_writes_[y * 120 + x];
+      }
+    }
     OffscreenDevice<Argb4444>::blitCopy(src_x0, src_y0, src_x1, src_y1, dst_x0,
                                         dst_y0);
   }
@@ -178,10 +217,12 @@ class CountingOffscreenDevice : public OffscreenDevice<Argb4444> {
     }
   }
 
+  const bool supports_blit_;
   uint32_t blit_calls_ = 0;
   uint32_t output_pixels_ = 0;
   uint32_t address_windows_ = 0;
   std::array<uint16_t, 120 * 60> output_writes_{};
+  std::array<uint8_t, 120 * 60> blit_writes_{};
   Box last_blit_source_{0, 0, -1, -1};
   Box last_blit_destination_{0, 0, -1, -1};
   uint16_t write_x0_ = 0;
@@ -220,6 +261,224 @@ class HorizontalPageHostRenderTest : public testing::Test {
   Environment env_;
   Application app_;
 };
+
+class PageHostTouchDevice : public TouchDevice {
+ public:
+  void set(bool pressed, XDim x, YDim y) {
+    pressed_ = pressed;
+    x_ = x;
+    y_ = y;
+    time_ += roo_time::Millis(20);
+  }
+
+  TouchResult getTouch(roo_display::TouchPoint* points,
+                       int max_points) override {
+    if (!pressed_ || max_points <= 0) return {time_, 0};
+    points[0] = {};
+    // Round up so the display's integer conversion yields the requested pixel.
+    points[0].x = (4095 * x_ + 118) / 119;
+    points[0].y = (4095 * y_ + 58) / 59;
+    points[0].z = 100;
+    return {time_, 1};
+  }
+
+ private:
+  roo_time::Uptime time_ = roo_time::Uptime::Now();
+  bool pressed_ = false;
+  XDim x_ = 0;
+  YDim y_ = 0;
+};
+
+class ScrollableTapPage : public ColorBoxWidget {
+ public:
+  explicit ScrollableTapPage(ApplicationContext& context)
+      : ColorBoxWidget(context, color::Red, Dimensions(160, 60)) {
+    setMargins(MarginSize::kNone);
+  }
+
+  bool supportsTap() const override { return true; }
+  void onSingleTapUp(XDim, YDim) override { ++taps; }
+  void onCancel() override {
+    ColorBoxWidget::onCancel();
+    ++cancels;
+  }
+
+  int taps = 0;
+  int cancels = 0;
+};
+
+class EdgePagingHost : public TestHorizontalPageHost {
+ public:
+  explicit EdgePagingHost(ApplicationContext& context)
+      : TestHorizontalPageHost(context) {
+    auto content = std::make_unique<ScrollableTapPage>(context);
+    content_ = content.get();
+    auto scroller = std::make_unique<SimpleScrollablePanel>(
+        context, std::move(content),
+        SimpleScrollablePanel::Direction::kHorizontal);
+    scroller_ = scroller.get();
+    addPage(std::make_unique<ColorBoxWidget>(context, color::Green,
+                                             Dimensions(120, 60)));
+    addPage(std::move(scroller));
+    addPage(std::make_unique<ColorBoxWidget>(context, color::Blue,
+                                             Dimensions(120, 60)));
+    setCurrentIndex(1, false);
+  }
+
+  SimpleScrollablePanel& scroller() { return *scroller_; }
+  const ScrollableTapPage& content() const { return *content_; }
+
+ protected:
+  bool canStartPageDrag(int direction) const override {
+    const int next = currentIndex() + direction;
+    if (next < 0 || next >= pageCount()) return false;
+    if (currentIndex() != 1) return true;
+    const XDim x = scroller_->getScrollPosition().x;
+    return direction < 0 ? x >= 0 : x <= scroller_->width() - content_->width();
+  }
+
+  int releasePageDelta(float offset_in_pages, XDim) const override {
+    if (offset_in_pages * width() >= 32) return 1;
+    if (offset_in_pages * width() <= -32) return -1;
+    return 0;
+  }
+
+ private:
+  ScrollableTapPage* content_;
+  SimpleScrollablePanel* scroller_;
+};
+
+class HorizontalPageHostTouchTest : public testing::Test {
+ protected:
+  void touch(bool pressed, XDim x, YDim y = 25) {
+    touch_.set(pressed, x, y);
+    test::ApplicationWorkTestAccess::PollPointer(app_);
+  }
+
+  EdgePagingHost& installEdgeHost() {
+    auto host = std::make_unique<EdgePagingHost>(app_.context());
+    EdgePagingHost& installed = *host;
+    app_.add(std::move(host), Box(0, 0, 119, 59));
+    app_.refresh();
+    return installed;
+  }
+
+  void finishSettle(TestHorizontalPageHost& host) {
+    app_.refresh();
+    ASSERT_EQ(AnimationStatus::kOk,
+              app_.context().animations().finish(host, host.settleTag()));
+    app_.refresh();
+  }
+
+  roo::byte raster_[120 * 60 * 2];
+  OffscreenDevice<Argb4444> offscreen_{120, 60, raster_, Argb4444()};
+  PageHostTouchDevice touch_;
+  Display display_{offscreen_, touch_};
+  roo_scheduler::SchedulingService scheduler_;
+  Environment env_{scheduler_};
+  Application app_{&env_, display_};
+};
+
+// Verifies an interior pan retains ownership across the edge. A fresh edge
+// swipe obeys the subclass's travel threshold even on a fast release.
+TEST_F(HorizontalPageHostTouchTest, ScrollerPanStaysOwnedAtEdge) {
+  EdgePagingHost& host = installEdgeHost();
+  SimpleScrollablePanel& scroller = host.scroller();
+  ASSERT_EQ(160, host.content().width());
+  touch(true, 100);
+  touch(true, 78);
+  ASSERT_EQ(&scroller, app_.gesture_detector().dragTarget());
+  EXPECT_LT(scroller.getScrollPosition().x, 0);
+  touch(true, 35);
+  EXPECT_LE(scroller.getScrollPosition().x, -40);
+  EXPECT_EQ(&scroller, app_.gesture_detector().dragTarget());
+  EXPECT_FALSE(host.isPageInMotion());
+  touch(false, 35);
+  EXPECT_EQ(1, host.targetIndex());
+
+  scroller.scrollTo(-40, 0);
+  touch(true, 90);
+  touch(true, 72);
+  EXPECT_EQ(&host, app_.gesture_detector().dragTarget());
+  touch(false, 72);
+  EXPECT_EQ(1, host.targetIndex());
+  ASSERT_TRUE(host.isPageInMotion());
+  finishSettle(host);
+  EXPECT_FALSE(host.isPageInMotion());
+
+  touch(true, 95);
+  touch(true, 52);
+  EXPECT_EQ(&host, app_.gesture_detector().dragTarget());
+  touch(false, 52);
+  EXPECT_EQ(2, host.targetIndex());
+  finishSettle(host);
+  EXPECT_EQ(2, host.currentIndex());
+  EXPECT_EQ(0, host.content().taps);
+
+  touch(true, 90);
+  touch(true, 40);
+  EXPECT_NE(&host, app_.gesture_detector().dragTarget());
+  touch(false, 40);
+  EXPECT_FALSE(host.isPageInMotion());
+}
+
+// Verifies reset cancels the held stream, eases back when requested, and
+// removes a pending page tap even when the host is stationary.
+TEST_F(HorizontalPageHostTouchTest, ResetDropsTheRestOfTheTouchStream) {
+  EdgePagingHost& host = installEdgeHost();
+  touch(true, 35);
+  touch(true, 80);
+  ASSERT_EQ(&host, app_.gesture_detector().dragTarget());
+  ASSERT_EQ(0, host.targetIndex());
+  host.resetToSettledPage(true);
+  EXPECT_EQ(1, host.targetIndex());
+  EXPECT_TRUE(host.isPageInMotion());
+  touch(true, 105);
+  touch(false, 105);
+  finishSettle(host);
+  EXPECT_EQ(1, host.currentIndex());
+  EXPECT_FALSE(host.isPageInMotion());
+
+  touch(true, 35);
+  ASSERT_EQ(&host.content(), app_.gesture_detector().tapTarget());
+  const int cancels = host.content().cancels;
+  host.resetToSettledPage(false);
+  EXPECT_EQ(cancels + 1, host.content().cancels);
+  touch(false, 35);
+  EXPECT_EQ(0, host.content().taps);
+
+  touch(true, 35);
+  touch(true, 80);
+  ASSERT_EQ(&host, app_.gesture_detector().dragTarget());
+  app_.gesture_detector().cancel();
+  touch(false, 80);
+  EXPECT_EQ(1, host.targetIndex());
+  finishSettle(host);
+  EXPECT_EQ(1, host.currentIndex());
+  EXPECT_FALSE(host.isPageInMotion());
+}
+
+// Verifies a release already one viewport away commits exactly one page,
+// even when the gesture detector follows drag completion with a fling.
+TEST_F(HorizontalPageHostTouchTest, FullPageFlingCommitsOnce) {
+  auto owned = std::make_unique<TestHorizontalPageHost>(app_.context());
+  TestHorizontalPageHost& host = *owned;
+  for (Color color : {color::Red, color::Green, color::Blue}) {
+    host.addPage(std::make_unique<ColorBoxWidget>(app_.context(), color,
+                                                  Dimensions(80, 60)));
+  }
+  app_.add(std::move(owned), Box(20, 0, 99, 59));
+  app_.refresh();
+  touch(true, 90);
+  touch(true, 10);
+  ASSERT_EQ(1, host.targetIndex());
+  ASSERT_EQ(0, host.currentIndex());
+  touch(false, 10);
+  EXPECT_EQ(1, host.currentIndex());
+  EXPECT_EQ(1, host.targetIndex());
+  EXPECT_EQ(1, host.settledChangeCount());
+  EXPECT_FALSE(host.isPageInMotion());
+}
 
 // Verifies a plain cache's height change preserves existing child pixels and
 // repaints the exposed surface, without copying pixels from a stale cache.
@@ -720,6 +979,87 @@ TEST_F(HorizontalPageHostRenderTest, RecycledWindowPaintsAfterAnimatedSettle) {
   EXPECT_EQ(QuantizeToArgb4444(color::Yellow), pixelAt(110, 20));
 }
 
+// Verifies intermediate settle samples reuse display pixels in both
+// directions, keep adjacent page edges flush, and match the repaint fallback.
+TEST_F(HorizontalPageHostRenderTest, SettleBlitsMatchRepaintFallback) {
+  roo::byte fallback_raster[kWidth * kHeight * 2];
+  CountingOffscreenDevice fallback(kWidth, kHeight, fallback_raster, Argb4444(),
+                                   false);
+  Display fallback_display(fallback);
+  roo_scheduler::SchedulingService fallback_scheduler;
+  Environment fallback_env(fallback_scheduler);
+  Application fallback_app(&fallback_env, fallback_display);
+  auto install = [&](Application& app) -> RecycledColorHost& {
+    auto host = std::make_unique<RecycledColorHost>(app.context());
+    RecycledColorHost& installed = *host;
+    app.add(std::move(host), Box(0, 0, kWidth - 1, kHeight - 1));
+    app.refresh();
+    return installed;
+  };
+  RecycledColorHost& blit_host = install(app_);
+  RecycledColorHost& fallback_host = install(fallback_app);
+
+  auto expect_same_pixels = [&] {
+    ASSERT_TRUE(std::equal(std::begin(raster_), std::end(raster_),
+                           std::begin(fallback_raster)));
+    for (int16_t y = 0; y < kHeight; ++y) {
+      for (int16_t x = 0; x < kWidth; ++x) {
+        ASSERT_LE(offscreen_.totalWritesAt(x, y), 1) << x << ", " << y;
+        ASSERT_LE(fallback.totalWritesAt(x, y), 1) << x << ", " << y;
+      }
+    }
+  };
+
+  for (int destination : {2, 1}) {
+    SCOPED_TRACE(destination);
+    ASSERT_TRUE(blit_host.setCurrentIndex(destination));
+    ASSERT_TRUE(fallback_host.setCurrentIndex(destination));
+    refresh();
+    fallback_app.refresh();
+    AnimationRegistry& blit_animation = context().animations();
+    AnimationRegistry& fallback_animation = fallback_app.context().animations();
+    const AnimationTag blit_tag = blit_host.settleTag();
+    const AnimationTag fallback_tag = fallback_host.settleTag();
+    // Keep both tracks at the requested sample through their separate paints.
+    ASSERT_EQ(AnimationStatus::kOk, blit_animation.pause(blit_host, blit_tag));
+    ASSERT_EQ(AnimationStatus::kOk,
+              fallback_animation.pause(fallback_host, fallback_tag));
+
+    for (int ms : {20, 45, 80, 110, 150}) {
+      SCOPED_TRACE(ms);
+      ASSERT_EQ(AnimationStatus::kOk,
+                blit_animation.seek(blit_host, blit_tag, roo_time::Millis(ms)));
+      ASSERT_EQ(AnimationStatus::kOk,
+                fallback_animation.seek(fallback_host, fallback_tag,
+                                        roo_time::Millis(ms)));
+      offscreen_.resetCounters();
+      fallback.resetCounters();
+      refresh();
+      fallback_app.refresh();
+      EXPECT_GT(offscreen_.blitCalls(), 0u);
+      EXPECT_EQ(fallback.blitCalls(), 0u);
+      EXPECT_LT(offscreen_.outputPixels(), fallback.outputPixels());
+      EXPECT_NE(destination, blit_host.currentIndex());
+      for (int i = 1; i < 3; ++i) {
+        EXPECT_EQ(SlotBoundsForPage(blit_host.pageAt(i - 1)).xMax() + 1,
+                  SlotBoundsForPage(blit_host.pageAt(i)).xMin());
+      }
+      expect_same_pixels();
+    }
+
+    ASSERT_EQ(AnimationStatus::kOk, blit_animation.finish(blit_host, blit_tag));
+    ASSERT_EQ(AnimationStatus::kOk,
+              fallback_animation.finish(fallback_host, fallback_tag));
+    offscreen_.resetCounters();
+    fallback.resetCounters();
+    refresh();
+    fallback_app.refresh();
+    EXPECT_EQ(destination, blit_host.currentIndex());
+    EXPECT_EQ(destination, fallback_host.currentIndex());
+    expect_same_pixels();
+  }
+}
+
 // Verifies page margins expose the host background and a blitted partial
 // repaint produces the same pixels as repainting the entire screen.
 TEST_F(HorizontalPageHostRenderTest, MarginedPagesPreserveRepaintCorrectness) {
@@ -869,24 +1209,11 @@ TEST_F(HorizontalPageHostRenderTest, CompletionCallbackCanDeleteHost) {
   EXPECT_EQ(nullptr, host.get());
 }
 
-class NoBlitOffscreenDevice : public OffscreenDevice<Argb4444> {
- public:
-  NoBlitOffscreenDevice(int16_t width, int16_t height, roo::byte* data,
-                        const Argb4444& color_mode)
-      : OffscreenDevice<Argb4444>(width, height, data, color_mode) {}
-
-  const Capabilities& getCapabilities() const override {
-    static const Capabilities kCaps(/*supports_blending=*/true,
-                                    /*supports_blit_copy=*/false);
-    return kCaps;
-  }
-};
-
 // Verifies the same revealed-strip repaint remains correct when blit-copy is
 // unavailable and wrappers must fall back to normal repaint.
 TEST(HorizontalPageHostRender, RevealedStripRepaintsWithoutBlitSupport) {
   roo::byte raster[120 * 60 * 2];
-  NoBlitOffscreenDevice offscreen(120, 60, raster, Argb4444());
+  CountingOffscreenDevice offscreen(120, 60, raster, Argb4444(), false);
   Display display(offscreen);
   roo_scheduler::SchedulingService scheduler;
   Environment env(scheduler);

@@ -392,6 +392,8 @@ class RecycledProbeHost : public HorizontalPageHost {
  public:
   using HorizontalPageHost::getChildrenCount;
   using HorizontalPageHost::HorizontalPageHost;
+  using HorizontalPageHost::onDrag;
+  using HorizontalPageHost::onDragStart;
   using HorizontalPageHost::setRecycledPages;
 
   RecycledProbeWidget& pageAt(int position) {
@@ -504,6 +506,20 @@ TEST_F(RecycledPageHostTest, BoundsTheWindowAcrossDistantJumps) {
   ASSERT_TRUE(host.setCurrentIndex(0));
   expectWindow({0, 1});
   EXPECT_EQ(7, host.bind_count);
+}
+
+// Verifies an adjacent drag retains pixel precision high in the logical range.
+TEST_F(RecycledPageHostTest, DragUsesTheSamePrecisionAtDistantIndices) {
+  constexpr int kMonthCount = 119988;
+  ASSERT_TRUE(host.setRecycledPages(kMonthCount, kMonthCount - 2, pool));
+  host.measure(WidthSpec::Exactly(220), HeightSpec::Exactly(60));
+  host.layout(Rect(0, 0, 219, 59));
+  RecycledProbeWidget& current = host.pageAt(1);
+  host.onDragStart(0, 0);
+  host.onDrag(0, 0, -1, 0);
+  EXPECT_EQ(-1, SlotBoundsForPage(&current).xMin());
+  host.onDrag(0, 0, -1, 0);
+  EXPECT_EQ(-2, SlotBoundsForPage(&current).xMin());
 }
 
 // Verifies invalid setup is atomic and clearing releases every borrowed page.

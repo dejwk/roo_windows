@@ -84,6 +84,30 @@ class HorizontalPageHost : public Container {
   /// and change the selected index outside the callback.
   virtual void onBindRecycledPage(Widget& page, int logical_index);
 
+  /// Allows a fresh horizontal drag to page in @p direction, where -1 means
+  /// previous and +1 means next. The default allows both directions, including
+  /// overscroll at the ends. A false result leaves admission to other widgets.
+  /// A horizontal drag that interrupts a settle can take over its motion.
+  virtual bool canStartPageDrag(int direction) const;
+
+  /// Chooses the destination relative to the settled page. Return -1 for
+  /// previous, 0 to return to the settled page, or +1 for next. The host
+  /// clamps the result to the available neighbors.
+  ///
+  /// Positive @p offset_in_pages means movement toward the next page. Positive
+  /// @p velocity_x means the finger moved right. Zero velocity is also used to
+  /// preview the destination during a drag. By default a half-page offset
+  /// determines the destination, followed by qualifying fling velocity.
+  virtual int releasePageDelta(float offset_in_pages, XDim velocity_x) const;
+
+  /// Reports a drag or transition that has yet to reach a settled page.
+  bool isPageInMotion() const;
+
+  /// Cancels touch in this host and returns to the settled page. With
+  /// @p animate true, an offset eases back through the normal settle animation.
+  /// The canceled touch stream can no longer move the pages or deliver a tap.
+  void resetToSettledPage(bool animate);
+
   /// Hook called after the settled page index changes.
   virtual void onSettledIndexChanged(int old_index, int new_index);
 
@@ -96,14 +120,9 @@ class HorizontalPageHost : public Container {
   /// Lays out the active current page to fill the viewport.
   void onLayout(bool changed, const Rect& rect) override;
 
-  /// Special-case interception for horizontal paging.
-  ///
-  /// Most containers should not override interception and should let child
-  /// widgets own touch unless they explicitly relinquish it. This host is a
-  /// deliberate exception: it must claim gestures once horizontal intent is
-  /// confirmed (slop exceeded and horizontal motion dominates) so paging can
-  /// stay synchronized across current/adjacent pages.
+  /// Offers paging after touch slop, before a descendant owns the gesture.
   bool onInterceptTouchEvent(const TouchEvent& event) override;
+  DragClaim onDragClaim(XDim x, YDim y, XDim total_dx, YDim total_dy) override;
   DragAxis dragAxis() const override { return DragAxis::kHorizontal; }
   bool supportsFling() const override { return true; }
 
@@ -188,7 +207,7 @@ class HorizontalPageHost : public Container {
   int resolveGestureSettleTarget(XDim velocity_x) const;
 
   /// Clamps and resists raw page position against host boundaries.
-  float applyEdgeResistance(float raw_position) const;
+  float applyEdgeResistance(float raw_offset) const;
 
   std::vector<WidgetRef> pages_;
   std::vector<int8_t> page_to_slot_;
@@ -196,14 +215,15 @@ class HorizontalPageHost : public Container {
   std::array<ActiveSlot, kSlotCount> active_slots_;
 
   bool dragging_;
-  bool intercepted_gesture_;
   bool reconcile_when_presented_;
 
   int recycled_page_count_ = 0;
   int settled_index_;
   int target_index_;
-  float raw_drag_position_;
-  float page_position_;
+  // Keep motion relative to the settled index so a long logical page range
+  // has the same fractional precision as a short one.
+  float raw_drag_offset_;
+  float page_offset_;
 };
 
 }  // namespace roo_windows

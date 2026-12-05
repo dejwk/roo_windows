@@ -258,11 +258,22 @@ bool GestureDetector::finishOwnedDrag() {
   owner->onDragFinished(latest_.x() - x, latest_.y() - y);
   XDim vx = velocity_x_;
   YDim vy = velocity_y_;
-  if (owner->supportsFling() && qualifiesForFling(vx, vy)) {
+  if (drag_target_ == owner && owner->supportsFling() &&
+      qualifiesForFling(vx, vy)) {
     owner->onFling(latest_.x() - x, latest_.y() - y, vx, vy);
   }
   phase_ = Phase::kIdle;
   return true;
+}
+
+bool GestureDetector::willFling(const Widget& owner) const {
+  if (phase_ != Phase::kDragOwned || is_down_ || drag_target_ != &owner ||
+      !owner.supportsFling()) {
+    return false;
+  }
+  XDim vx = velocity_x_;
+  YDim vy = velocity_y_;
+  return qualifiesForFling(vx, vy);
 }
 
 bool GestureDetector::qualifiesForFling(XDim& vx, YDim& vy) const {

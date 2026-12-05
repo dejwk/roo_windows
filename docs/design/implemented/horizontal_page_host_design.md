@@ -376,13 +376,14 @@ page layout exists only so the clipped child paint can reveal them during drag.
 The host tracks two related values:
 
 1. `settled_index_`: the integer selected page at rest,
-2. `page_position_`: the continuous page position used for layout and
-   animation.
+2. `page_offset_`: the fractional offset from that index, in viewport widths.
 
-At rest, `page_position_ == settled_index_`.
+At rest, `page_offset_` is zero. Measuring motion relative to the settled index
+keeps pixel precision the same throughout a long logical range.
 
-During drag, `page_position_` moves continuously within at most one page of
-`settled_index_`. One gesture never crosses more than one page boundary.
+During drag, the first and last available page offsets bound the legal
+travel. A drag can stretch past those offsets with resistance. A gesture
+settles at most one page away.
 
 On release, the host settles to one of three targets:
 
@@ -399,9 +400,10 @@ The target is chosen as follows:
    settle to that page,
 3. otherwise settle back to the current page.
 
-Edge drag beyond the first or last page uses damped resistance: only one
-quarter of excess drag distance contributes to `page_position_`. Release then
-settles back to the nearest valid page.
+The host makes one release decision. A qualifying fling supplies the release
+velocity. Otherwise the host uses zero velocity. Subclasses can override
+`releasePageDelta()` to choose a different travel threshold or to ignore
+release velocity.
 
 Programmatic `setCurrentIndex(index, animate = true)` changes behave
 deliberately differently from gesture travel:
@@ -421,43 +423,32 @@ semantic completion callback while offscreen.
 
 ### Gesture Handling
 
-The host intercepts a gesture only after horizontal motion dominates vertical
-motion and exceeds the normal slop threshold.
+After a drag crosses touch slop and horizontal movement dominates, the host
+checks `canStartPageDrag()` before taking ownership. The default admits
+horizontal drags. A subclass can check a nested scroller's position and
+admit a fresh drag only when the scroller is at the edge facing that
+direction. When the scroller wins, it keeps the gesture through release,
+even if the pan reaches an edge. A fresh horizontal drag during a settle can
+take over from the last sampled offset.
 
-Before that point, the gesture is still available to descendants or ancestors.
-This is the same compatibility goal as in `SimpleScrollablePanel`: a
-horizontally swipeable page host should not greedily steal touches from a
-vertically scrolling screen or a child that has not yet lost the gesture.
-
-Once the host claims the gesture:
-
-1. child pressed-state commitment is delayed,
-2. drag updates only `page_position_`, not measured size,
-3. and the host invalidates the full viewport for repaint.
+Claiming a drag cancels the descendant's pending tap. A canceled host drag
+returns to the settled page. Call `resetToSettledPage()` to cancel touch in the
+host and return immediately or ease back. Consumers can use
+`isPageInMotion()` to defer page-specific actions until the host settles.
 
 ### Paint and Invalidation Model
 
-`HorizontalPageHost` paints no surface of its own.
+Drag and settle use the same wrapper movement. The host rounds the shared
+translation once so adjacent page edges meet at every sample. Each move
+damages the old and new bounds through the normal parent damage path,
+preserving eligible source pixels for blit-copy. Binding a page invalidates
+its wrapper. Content and geometry changes propagate damage through the child
+tree. The host fills the viewport exposed by edge overscroll after child
+paint exclusions.
 
-Its responsibility is:
-
-1. clip children to the viewport,
-2. translate active pages through layout,
-3. and invalidate the viewport when drag or settle motion changes.
-
-The host therefore overrides `paint(PaintContext&)` with a no-op and relies on
-clipped child painting through `Container`.
-
-Invalidation policy is:
-
-1. programmatic snap to another page invalidates the full viewport,
-2. drag and settle animation invalidate the full viewport,
-3. dirtiness inside one active page propagates normally through the current
-   child tree,
-4. and inactive detached pages do not participate in traversal or invalidation.
-
-Because the host itself contributes no foreground chrome, it does not need a
-golden-tested local paint order beyond correct viewport clipping.
+The render tests compare equal settle offsets on displays with and without
+blit support. Blit destinations and submitted paint pixels count toward the
+same per-pixel write limit.
 
 ### Blit Move Optimization
 

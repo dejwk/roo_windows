@@ -32,12 +32,11 @@ HorizontalPageHost::HorizontalPageHost(ApplicationContext& context)
       slot_wrappers_(),
       active_slots_(),
       dragging_(false),
-      intercepted_gesture_(false),
       reconcile_when_presented_(false),
       settled_index_(-1),
       target_index_(-1),
-      raw_drag_position_(0.0f),
-      page_position_(0.0f) {
+      raw_drag_offset_(0.0f),
+      page_offset_(0.0f) {
   for (int i = 0; i < kSlotCount; ++i) {
     slot_wrappers_[i] = std::make_unique<BlitCacheContainer>(context);
     active_slots_[i].wrapper = slot_wrappers_[i].get();
@@ -57,8 +56,6 @@ void HorizontalPageHost::addPage(WidgetRef page) {
   if (settled_index_ < 0) {
     settled_index_ = 0;
     target_index_ = 0;
-    raw_drag_position_ = 0.0f;
-    page_position_ = 0.0f;
     syncActiveSlots();
     requestLayout();
     invalidateInterior();
@@ -95,8 +92,6 @@ bool HorizontalPageHost::setRecycledPages(int logical_count, int initial_index,
   recycled_page_count_ = logical_count;
   settled_index_ = initial_index;
   target_index_ = initial_index;
-  raw_drag_position_ = initial_index;
-  page_position_ = initial_index;
   syncActiveSlots();
   requestLayout();
   invalidateInterior();
@@ -108,10 +103,43 @@ void HorizontalPageHost::onBindRecycledPage(Widget& page, int logical_index) {
   (void)logical_index;
 }
 
+bool HorizontalPageHost::canStartPageDrag(int direction) const {
+  (void)direction;
+  return true;
+}
+
+int HorizontalPageHost::releasePageDelta(float offset_in_pages,
+                                         XDim velocity_x) const {
+  if (offset_in_pages >= 0.5f) return 1;
+  if (offset_in_pages <= -0.5f) return -1;
+  const int32_t velocity = velocity_x;
+  if (velocity * velocity >= kMinFlingVelocitySquare) {
+    return velocity < 0 ? 1 : -1;
+  }
+  return 0;
+}
+
+bool HorizontalPageHost::isPageInMotion() const {
+  return dragging_ || page_offset_ != 0.0f || target_index_ != settled_index_;
+}
+
+void HorizontalPageHost::resetToSettledPage(bool animate) {
+  dragging_ = false;
+  if (Application* app = getApplication(); app != nullptr) {
+    app->root().click_animation().cancelInSubtree(*this);
+    app->gesture_detector().cancelTargetsInSubtree(*this);
+  }
+  if (settled_index_ < 0) return;
+  if (animate) {
+    startSettleToIndex(settled_index_);
+  } else {
+    snapToIndex(settled_index_);
+  }
+}
+
 void HorizontalPageHost::clearPages() {
   cancelSettle();
   dragging_ = false;
-  intercepted_gesture_ = false;
   reconcile_when_presented_ = false;
   for (int i = 0; i < kSlotCount; ++i) {
     clearSlot(static_cast<SlotId>(i));
@@ -121,8 +149,8 @@ void HorizontalPageHost::clearPages() {
   recycled_page_count_ = 0;
   settled_index_ = -1;
   target_index_ = -1;
-  raw_drag_position_ = 0.0f;
-  page_position_ = 0.0f;
+  raw_drag_offset_ = 0.0f;
+  page_offset_ = 0.0f;
   requestLayout();
   invalidateInterior();
 }
@@ -196,38 +224,26 @@ void HorizontalPageHost::onLayout(bool changed, const Rect& rect) {
 }
 
 bool HorizontalPageHost::onInterceptTouchEvent(const TouchEvent& event) {
-  // Keep ownership while a settle is running so a fresh touch can interrupt
-  // animation immediately instead of leaking move/up to descendants.
-  if (isSettling()) {
-    intercepted_gesture_ = true;
-    return true;
-  }
-  if (event.type() == TouchEvent::DOWN) {
-    // Reset tentative interception on each new gesture sequence.
-    intercepted_gesture_ = false;
-    return false;
-  }
-  if (event.type() != TouchEvent::MOVE) {
-    return intercepted_gesture_;
-  }
-  if (intercepted_gesture_ || pageCount() < 2) {
-    return intercepted_gesture_;
-  }
+  if (event.type() != TouchEvent::MOVE) return false;
   const GestureDetector& gd = getApplication()->gesture_detector();
-  int16_t dx = gd.xTotalMoveDelta();
-  int16_t dy = gd.yTotalMoveDelta();
-  int32_t dist_sq = dx * dx + dy * dy;
-  if (dist_sq <= kTouchSlopSquare) {
-    // Do not steal touch before intent is clear.
+  const int32_t dx = gd.xTotalMoveDelta();
+  const int32_t dy = gd.yTotalMoveDelta();
+  if (std::abs(dx) <= kTouchSlop && std::abs(dy) <= kTouchSlop &&
+      dx * dx + dy * dy <= kTouchSlopSquare) {
     return false;
   }
-  if (std::abs(dx) <= std::abs(dy)) {
-    // Vertical-dominant movement belongs to scrollable descendants/ancestors.
-    return false;
+  return onDragClaim(event.x(), event.y(), dx, dy) == DragClaim::kAccept;
+}
+
+DragClaim HorizontalPageHost::onDragClaim(XDim x, YDim y, XDim total_dx,
+                                          YDim total_dy) {
+  if (pageCount() < 2) return DragClaim::kReject;
+  DragClaim claim = Container::onDragClaim(x, y, total_dx, total_dy);
+  if (claim == DragClaim::kAccept && !isSettling() &&
+      !canStartPageDrag(total_dx < 0 ? 1 : -1)) {
+    return DragClaim::kReject;
   }
-  // Horizontal intent is now clear; claim the gesture for page dragging.
-  intercepted_gesture_ = true;
-  return true;
+  return claim;
 }
 
 void HorizontalPageHost::onDragStart(XDim x, YDim y) {
@@ -238,27 +254,20 @@ void HorizontalPageHost::onDragStart(XDim x, YDim y) {
   cancelSettle();
   reconcile_when_presented_ = false;
   dragging_ = true;
-  raw_drag_position_ = page_position_;
+  raw_drag_offset_ = page_offset_;
   setTargetIndex(resolveGestureSettleTarget(0));
-  syncActiveSlots();
-  updateActivePagePositions();
 }
 
 void HorizontalPageHost::onDrag(XDim x, YDim y, XDim dx, YDim dy) {
   (void)x;
   (void)y;
   (void)dy;
-  if (pageCount() <= 1 || width() <= 0 || settled_index_ < 0) {
+  if (!dragging_ || pageCount() <= 1 || width() <= 0 || settled_index_ < 0) {
     return;
   }
-  if (!dragging_) {
-    dragging_ = true;
-    raw_drag_position_ = page_position_;
-  }
-  raw_drag_position_ -= (float)dx / (float)width();
-  page_position_ = applyEdgeResistance(raw_drag_position_);
+  raw_drag_offset_ -= (float)dx / (float)width();
+  page_offset_ = applyEdgeResistance(raw_drag_offset_);
   setTargetIndex(resolveGestureSettleTarget(0));
-  syncActiveSlots();
   updateActivePagePositions();
 }
 
@@ -266,26 +275,30 @@ void HorizontalPageHost::onFling(XDim x, YDim y, XDim vx, YDim vy) {
   (void)x;
   (void)y;
   (void)vy;
-  if (pageCount() <= 1 || settled_index_ < 0) return;
-  int target = resolveGestureSettleTarget(vx);
-  startSettleToIndex(target);
+  if (!dragging_) return;
+  dragging_ = false;
+  startSettleToIndex(resolveGestureSettleTarget(vx));
 }
 
 void HorizontalPageHost::onDragFinished(XDim x, YDim y) {
   (void)x;
   (void)y;
-  if (pageCount() > 1 && settled_index_ >= 0 && !isSettling()) {
-    int target = resolveGestureSettleTarget(0);
-    startSettleToIndex(target);
+  if (!dragging_) return;
+  // Fling follows this callback. It must choose the target before a release
+  // exactly one page away can synchronously change the settled index.
+  if (const Application* app = getApplication();
+      app != nullptr && app->gesture_detector().willFling(*this)) {
+    return;
   }
   dragging_ = false;
-  intercepted_gesture_ = false;
+  startSettleToIndex(resolveGestureSettleTarget(0));
 }
 
 void HorizontalPageHost::onCancel() {
   Container::onCancel();
+  if (!dragging_) return;
   dragging_ = false;
-  intercepted_gesture_ = false;
+  startSettleToIndex(settled_index_);
 }
 
 int HorizontalPageHost::getChildrenCount() const {
@@ -442,9 +455,13 @@ BlitCacheContainer* HorizontalPageHost::activeChildAt(int idx) const {
 
 void HorizontalPageHost::updateActivePagePositions() {
   if (width() <= 0 || height() <= 0) return;
+  // Use one rounded translation for the entire strip so adjacent edges meet
+  // even when an animation sample falls exactly between pixels.
+  const int32_t offset_px = std::lround(page_offset_ * width());
   for (ActiveSlot& slot : active_slots_) {
     if (!slot.attached || slot.page_index < 0) continue;
-    XDim x = (XDim)std::lround((slot.page_index - page_position_) * width());
+    const int page_delta = slot.page_index - settled_index_;
+    const XDim x = page_delta * width() - offset_px;
     Rect rect(x, 0, x + width() - 1, height() - 1);
     if (slot.wrapper->width() != rect.width() ||
         slot.wrapper->height() != rect.height() ||
@@ -471,11 +488,8 @@ void HorizontalPageHost::startSettleToIndex(int target_index) {
   cancelSettle();
   setTargetIndex(target_index);
 
-  syncActiveSlots();
-  updateActivePagePositions();
-  invalidateInterior();
-
-  if (page_position_ == static_cast<float>(target_index)) {
+  const int target_offset = target_index - settled_index_;
+  if (page_offset_ == static_cast<float>(target_offset)) {
     snapToIndex(target_index);
     return;
   }
@@ -486,7 +500,7 @@ void HorizontalPageHost::startSettleToIndex(int target_index) {
   }
 
   AnimationSpec spec =
-      AnimationSpec::Value(page_position_, static_cast<float>(target_index),
+      AnimationSpec::Value(page_offset_, static_cast<float>(target_offset),
                            roo_time::Millis(kSettleDurationMs));
   spec.minimum_interval = roo_time::Millis(kSettleFrameMs);
   spec.easing.kind = EasingKind::kQuadraticOut;
@@ -509,13 +523,12 @@ void HorizontalPageHost::snapToIndex(int target_index) {
 
   int old_index = settled_index_;
   settled_index_ = target_index;
-  raw_drag_position_ = target_index;
-  page_position_ = target_index;
+  raw_drag_offset_ = 0.0f;
+  page_offset_ = 0.0f;
   syncActiveSlots();
   updateActivePagePositions();
-  requestLayout();
-  invalidateInterior();
   if (old_index != settled_index_) {
+    requestLayout();
     onSettledIndexChanged(old_index, settled_index_);
   }
 }
@@ -524,13 +537,12 @@ void HorizontalPageHost::reconcileToTarget() {
   if (pageCount() == 0 || target_index_ < 0) return;
   settled_index_ = Clamp(target_index_, 0, pageCount() - 1);
   target_index_ = settled_index_;
-  raw_drag_position_ = settled_index_;
-  page_position_ = settled_index_;
+  raw_drag_offset_ = 0.0f;
+  page_offset_ = 0.0f;
   reconcile_when_presented_ = false;
   syncActiveSlots();
   updateActivePagePositions();
   requestLayout();
-  invalidateInterior();
 }
 
 void HorizontalPageHost::setTargetIndex(int target_index) {
@@ -547,39 +559,28 @@ void HorizontalPageHost::setTargetIndex(int target_index) {
 
 int HorizontalPageHost::resolveGestureSettleTarget(XDim velocity_x) const {
   if (settled_index_ < 0) return -1;
-  int target = settled_index_;
-  float offset_pages = page_position_ - settled_index_;
-  if (offset_pages >= 0.5f) {
-    target = settled_index_ + 1;
-  } else if (offset_pages <= -0.5f) {
-    target = settled_index_ - 1;
-  } else if (std::abs(velocity_x) >=
-             (XDim)std::sqrt((float)kMinFlingVelocitySquare)) {
-    target = velocity_x < 0 ? settled_index_ + 1 : settled_index_ - 1;
-  }
-  target = Clamp(target, settled_index_ - 1, settled_index_ + 1);
-  return Clamp(target, 0, pageCount() - 1);
+  const int delta = Clamp(releasePageDelta(page_offset_, velocity_x), -1, 1);
+  return Clamp(settled_index_ + delta, 0, pageCount() - 1);
 }
 
-float HorizontalPageHost::applyEdgeResistance(float raw_position) const {
+float HorizontalPageHost::applyEdgeResistance(float raw_offset) const {
   if (settled_index_ < 0) return 0.0f;
-  float min_pos = settled_index_ - (settled_index_ > 0 ? 1.0f : 0.0f);
-  float max_pos =
-      settled_index_ + (settled_index_ + 1 < pageCount() ? 1.0f : 0.0f);
-  if (width() <= 0) return Clamp(raw_position, min_pos, max_pos);
-  if (raw_position < min_pos) {
-    float excess_px = (raw_position - min_pos) * width();
+  const float min_offset = settled_index_ > 0 ? -1.0f : 0.0f;
+  const float max_offset = settled_index_ + 1 < pageCount() ? 1.0f : 0.0f;
+  if (width() <= 0) return Clamp(raw_offset, min_offset, max_offset);
+  if (raw_offset < min_offset) {
+    float excess_px = (raw_offset - min_offset) * width();
     float overshoot_px =
         kMaxOvershootPx * excess_px / (-excess_px + kMaxOvershootPx);
-    return min_pos + overshoot_px / width();
+    return min_offset + overshoot_px / width();
   }
-  if (raw_position > max_pos) {
-    float excess_px = (raw_position - max_pos) * width();
+  if (raw_offset > max_offset) {
+    float excess_px = (raw_offset - max_offset) * width();
     float overshoot_px =
         kMaxOvershootPx * excess_px / (excess_px + kMaxOvershootPx);
-    return max_pos + overshoot_px / width();
+    return max_offset + overshoot_px / width();
   }
-  return raw_position;
+  return raw_offset;
 }
 
 void HorizontalPageHost::onAnimationFrame(AnimationTag tag,
@@ -588,10 +589,10 @@ void HorizontalPageHost::onAnimationFrame(AnimationTag tag,
     Container::onAnimationFrame(tag, sample);
     return;
   }
-  page_position_ = sample.value;
-  syncActiveSlots();
+  // The wrappers' movement damages old and new bounds while preserving
+  // framebuffer copy sources. Content changes invalidate their own pixels.
+  page_offset_ = sample.value;
   updateActivePagePositions();
-  invalidateInterior();
 }
 
 void HorizontalPageHost::onAnimationFinished(AnimationTag tag,
@@ -611,10 +612,10 @@ void HorizontalPageHost::onPresentationChanged(
   if (change.detached_since_delivery ||
       change.state == PresentationState::kDetached) {
     animations.cancel(*this, kSettle);
+    dragging_ = false;
     reconcile_when_presented_ =
         target_index_ >= 0 &&
-        (settled_index_ != target_index_ ||
-         page_position_ != static_cast<float>(target_index_));
+        (settled_index_ != target_index_ || page_offset_ != 0.0f);
     return;
   }
   if (change.state == PresentationState::kHidden) {

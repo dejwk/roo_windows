@@ -137,15 +137,13 @@ header and actions painted by the panel outside it. On each motion sample, move
 the existing wrappers. Their old and new bounds propagate paint damage and let
 the cache copy the surviving pixels, then the renderer paints exposed strips.
 
-The host currently calls `invalidateInterior()` on every settle sample. That
-reaches the wrappers and discards their copy certificates. Route motion damage
-through wrapper movement and the existing parent exposure handling. Use full
-invalidation for content, theme, geometry, or binding changes that invalidate
-the relevant pixels. In particular, invalidate a recycled wrapper when its
-logical month changes. The existing clipper remains responsible for source and
-destination certification and fallback painting.
-[Current settle invalidation](../../../src/roo_windows/containers/horizontal_page_host.cpp#L498) ·
-[Wrapper invalidation](../../../src/roo_windows/containers/blit_cache_container.cpp#L119)
+Drag and settle route damage through wrapper movement and the existing parent
+exposure handling. This preserves copy certificates while the same content
+moves across the viewport. Content, theme, and geometry changes still
+invalidate the pixels they affect. In particular, rebinding a recycled wrapper
+invalidates the pixels from its previous month. The clipper certifies copy
+sources and destinations and handles repaint on the fallback path.
+[Host paint and invalidation model](../implemented/horizontal_page_host_design.md#paint-and-invalidation-model)
 
 ### Resource cost
 
@@ -186,7 +184,7 @@ returns `false` before altering the host. Initial binding establishes the
 selected page immediately. `clearPages()` ends the borrow. `direction` and the
 release delta use −1 for previous, +1 for next, and 0 as the release result for
 returning to the settled page. The host applies logical boundary checks. The
-default hooks preserve static-page interception, half-page settling, and fling
+default hooks preserve horizontal drag admission, half-page settling, and fling
 behavior. `resetToSettledPage()` ends current motion at the settled index and
 ignores remaining moves from the canceled gesture. The animated form eases back
 before the host re-enables taps. `ModalDatePicker` and `DockedDatePickerField`

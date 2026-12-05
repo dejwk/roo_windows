@@ -100,6 +100,11 @@ class GestureDetector {
   /// Returns true while a touch is currently pressed down.
   bool isTouchDown() const { return is_down_; }
 
+  /// Reports whether the owned release will deliver onFling() after
+  /// onDragFinished(). An owner can defer its release decision to that
+  /// callback.
+  bool willFling(const Widget& owner) const;
+
  private:
   class ScheduledEvent {
    public:
